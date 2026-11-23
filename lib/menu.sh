@@ -31,6 +31,16 @@ FROSTY_BANNER_LINES=(
     '    \e[38;5;31m╚═╝╚═╝\e[0m  \e[38;5;31m╚═══╝╚══════╝\e[0m   \e[38;5;31m╚═╝\e[0m   \e[38;5;31m╚═╝\e[0m  \e[38;5;31m╚═╝╚══════╝╚══════╝╚══════╝╚═╝\e[0m  \e[38;5;31m╚═╝\e[0m    '
 )
 
+# Same banner squeezed to 3 rows per word (half blocks) so it fits a normal 24-row terminal.
+FROSTY_BANNER_MED=(
+    '         \e[38;5;81m██▀▀▀▀▀\e[0m \e[38;5;81m██▀▀▀█▄\e[0m \e[38;5;81m▄█▀▀▀▀█▄\e[0m \e[38;5;81m██▀▀▀▀▀\e[0m \e[38;5;81m▀▀▀██▀▀▀\e[0m \e[38;5;81m▀█▄\e[0m  \e[38;5;81m▄█▀\e[0m \e[38;5;81m▀█▄\e[0m  \e[38;5;81m▄█▀\e[0m          '
+    '  \e[1;38;5;51m❄\e[0m      \e[38;5;51m██▀▀▀\e[0m   \e[38;5;51m██▀▀▀█▄\e[0m \e[38;5;51m██\e[0m    \e[38;5;51m██\e[0m \e[38;5;51m▀▀▀▀▀██\e[0m    \e[38;5;51m██\e[0m      \e[38;5;51m▀██▀\e[0m     \e[38;5;51m▀██▀\e[0m         \e[1;38;5;51m❄\e[0m  '
+    '         \e[38;5;45m▀▀\e[0m      \e[38;5;45m▀▀\e[0m   \e[38;5;45m▀▀\e[0m  \e[38;5;45m▀▀▀▀▀▀\e[0m  \e[38;5;45m▀▀▀▀▀▀▀\e[0m    \e[38;5;45m▀▀\e[0m       \e[38;5;45m▀▀\e[0m       \e[38;5;45m▀▀\e[0m             '
+    '    \e[38;5;81m██\e[0m \e[38;5;81m███▄\e[0m   \e[38;5;81m██\e[0m \e[38;5;81m██▀▀▀▀▀\e[0m \e[38;5;81m▀▀▀██▀▀▀\e[0m \e[38;5;81m▄█▀▀▀█▄\e[0m \e[38;5;81m██\e[0m      \e[38;5;81m██\e[0m      \e[38;5;81m██▀▀▀▀▀\e[0m \e[38;5;81m██▀▀▀█▄\e[0m     '
+    '    \e[38;5;51m██\e[0m \e[38;5;51m██\e[0m \e[38;5;51m▀█▄\e[0m \e[38;5;51m██\e[0m \e[38;5;51m▀▀▀▀▀██\e[0m    \e[38;5;51m██\e[0m    \e[38;5;51m██▀▀▀██\e[0m \e[38;5;51m██\e[0m      \e[38;5;51m██\e[0m      \e[38;5;51m██▀▀▀\e[0m   \e[38;5;51m██▀▀▀█▄\e[0m     '
+    '    \e[38;5;45m▀▀\e[0m \e[38;5;45m▀▀\e[0m   \e[38;5;45m▀▀▀▀\e[0m \e[38;5;45m▀▀▀▀▀▀▀\e[0m    \e[38;5;45m▀▀\e[0m    \e[38;5;45m▀▀\e[0m   \e[38;5;45m▀▀\e[0m \e[38;5;45m▀▀▀▀▀▀▀\e[0m \e[38;5;45m▀▀▀▀▀▀▀\e[0m \e[38;5;45m▀▀▀▀▀▀▀\e[0m \e[38;5;45m▀▀\e[0m   \e[38;5;45m▀▀\e[0m     '
+)
+
 declare -F _frosty_menu_row >/dev/null 2>&1 || _frosty_menu_row() {
     local color="$1" label="$2" text="$3" pad
     pad=$(( 45 - ${#label} - ${#text} )); (( pad < 1 )) && pad=1
@@ -61,16 +71,22 @@ _frosty_main_draw() {          # $1 = selected row
     local sel="$1" F="${C_CYAN}${C_BOLD}" R="${C_RESET}" l i
     printf '%b\n' "${F}┏$(_frosty_rule 78 ━)┓${R}"
     printf '%b\n' "${F}┃◤$(_frosty_rule 76 ─)◥┃${R}"
-    for l in "${FROSTY_BANNER_LINES[@]}"; do
-        printf '%b\n' "${F}┃${R}${l}${F}┃${R}"
-    done
+    if [[ "${FROSTY_UI_MODE:-full}" == "medium" ]]; then
+        for l in "${FROSTY_BANNER_MED[@]}"; do
+            printf '%b\n' "${F}┃${R}${l}${F}┃${R}"
+        done
+    else
+        for l in "${FROSTY_BANNER_LINES[@]}"; do
+            printf '%b\n' "${F}┃${R}${l}${F}┃${R}"
+        done
+    fi
 
     local sub sublen a b
     sub="${F}»»»${R}  ${F}A L L - I N - O N E   I N S T A L L E R${R}  ${F}«««${R}"
     sublen="$(_frosty_vlen "$sub")"
     a=$(( (78 - 4 - sublen) / 2 )); b=$(( 78 - 4 - sublen - a ))
     printf '%b\n' "${F}┣◀$(_frosty_rule "$a" ━) ${R}${sub}${F} $(_frosty_rule "$b" ━)▶┫${R}"
-    printf '%b\n' "${F}┃${R}$(printf '%*s' 78 '')${F}┃${R}"
+    [[ "${FROSTY_UI_MODE:-full}" == "medium" ]] || printf '%b\n' "${F}┃${R}$(printf '%*s' 78 '')${F}┃${R}"
 
     printf '%b\n' "${F}┃${R} ${F}╭$(_frosty_rule 74 ─)╮${R} ${F}┃${R}"
     for i in 1 2 3 4 5 6; do
@@ -100,12 +116,17 @@ _frosty_main_redraw_rows() {   # cursor is on the prompt line
     _frosty_main_prompt_line ""
 }
 
-_frosty_ui_can_full() {
-    [[ -t 0 && -t 1 ]] || return 1
+# full  = 80x30+ terminal (big banner)   medium = 80x22+ (same design, 3-row banner)   compact = anything smaller / piped
+FROSTY_UI_MODE="full"
+_frosty_ui_detect() {   # sets FROSTY_UI_MODE (a global — not via $(...), where stdout is no longer a tty)
+    FROSTY_UI_MODE="compact"
+    [[ -t 0 && -t 1 ]] || return 0
     local cols lines
     cols="$(tput cols 2>/dev/null || echo 0)"; lines="$(tput lines 2>/dev/null || echo 0)"
-    [[ "$cols" =~ ^[0-9]+$ && "$lines" =~ ^[0-9]+$ ]] || return 1
-    (( cols >= 80 && lines >= 30 ))
+    [[ "$cols" =~ ^[0-9]+$ && "$lines" =~ ^[0-9]+$ ]] || return 0
+    if (( cols >= 80 && lines >= 30 )); then FROSTY_UI_MODE="full"
+    elif (( cols >= 80 && lines >= 22 )); then FROSTY_UI_MODE="medium"
+    fi
 }
 
 # Full screen: arrow keys / j k move the highlight, Enter selects, 1-6 select directly, q exits.
@@ -181,7 +202,8 @@ show_main_menu() {
     while true; do
         clear
         FROSTY_PICK=""
-        if _frosty_ui_can_full; then
+        _frosty_ui_detect
+        if [[ "$FROSTY_UI_MODE" != "compact" ]]; then
             _frosty_main_menu_pick
         else
             _frosty_main_menu_compact
