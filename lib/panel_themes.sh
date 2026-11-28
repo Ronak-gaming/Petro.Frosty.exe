@@ -284,7 +284,7 @@ _frosty_bp_install_file() {
 
     # Show what is being installed and warn when it was built for another Blueprint version.
     local conf pkg_name pkg_ver pkg_target cur_ver
-    conf="$(unzip -p "$src" conf.yml 2>/dev/null)"
+    conf="$(unzip -p "$src" conf.yml 2>/dev/null | tr -d '\r')"
     pkg_name="$(grep -m1 -E '^[[:space:]]+name:' <<< "$conf" | sed 's/.*name:[[:space:]]*//; s/"//g')"
     pkg_ver="$(grep -m1 -E '^[[:space:]]+version:' <<< "$conf" | sed 's/.*version:[[:space:]]*//; s/"//g')"
     pkg_target="$(grep -m1 -E '^[[:space:]]+target:' <<< "$conf" | sed 's/.*target:[[:space:]]*//; s/"//g')"
@@ -337,6 +337,25 @@ install_darkenate_theme() {
 install_abyss_purple_theme() {
     _frosty_bp_install_release "Abyss Purple (dark/purple theme)" \
         "https://github.com/fernsehheft/Abyss-Purple/releases/latest/download/abysspurple.blueprint" "abysspurple"
+}
+
+# fernsehheft's Abyss colour family (all free, official releases)
+install_amber_abyss_theme() {
+    _frosty_bp_install_release "Amber Abyss (theme)" \
+        "https://github.com/fernsehheft/Amber-Abyss/releases/latest/download/amberabyss.blueprint" "amberabyss"
+}
+install_crimson_abyss_theme() {
+    _frosty_bp_install_release "Crimson Abyss (theme)" \
+        "https://github.com/fernsehheft/Crimson-Abyss/releases/latest/download/crimsonabyss.blueprint" "crimsonabyss"
+}
+install_emerald_abyss_theme() {
+    _frosty_bp_install_release "Emerald Abyss (theme)" \
+        "https://github.com/fernsehheft/Emerald-Abyss/releases/latest/download/emeraldabyss.blueprint" "emeraldabyss"
+}
+# zephrynis' Sidebar (GPL, official release)
+install_sidebar_extension() {
+    _frosty_bp_install_release "Sidebar (extension)" \
+        "https://github.com/zephrynis/ptero-sidebar/releases/latest/download/sidebar.blueprint" "sidebar"
 }
 
 install_modrinth_plugin_installer() {
@@ -570,8 +589,9 @@ show_extension_catalog() {
     echo ""
     echo -e "${C_CYAN:-}== Themes & Extensions — what is available ==${C_RESET:-}"
     echo -e "${C_GREEN:-}  Free, one-click (downloaded from their official GitHub):${C_RESET:-}"
-    echo "    Themes ...... NookTheme, Darkenate, Abyss Purple, Recolor, NEOBRUTALIS"
-    echo "    Extensions .. Modrinth Browser (plugin installer)"
+    echo "    Themes ...... NookTheme, Darkenate, Abyss Purple/Amber/Crimson/Emerald, Recolor, NEOBRUTALIS"
+    echo "    Extensions .. Modrinth Browser (plugin installer), Sidebar"
+    echo "    (each one is fetched from its original author's official release)"
     echo ""
     echo -e "${C_YELLOW:-}  Purchased (you supply the .blueprint file — never bundled here):${C_RESET:-}"
     echo "    Theme ....... Nebula                       -> nebula.blueprint"
@@ -593,32 +613,61 @@ show_extensions_submenu() {
     _frosty_menu_row "$C_CYAN"   "[1]" "Plugin Installer (Modrinth, free)"
     _frosty_menu_row "$C_GREEN"  "[2]" "Modpack Installer (Saga, purchased)"
     _frosty_menu_row "$C_GREEN"  "[3]" "Subdomain Manager (purchased)"
-    _frosty_menu_row "$C_PURPLE" "[4]" "Install from URL (.blueprint)"
-    _frosty_menu_row "$C_PURPLE" "[5]" "Install from file (.blueprint)"
-    _frosty_menu_row "$C_ICE"    "[6]" "List installed extensions"
-    _frosty_menu_row "$C_RED"    "[7]" "Remove an extension"
-    _frosty_menu_row "$C_YELLOW" "[8]" "Catalog / where to get files"
-    _frosty_menu_row "$C_BLUE"   "[9]" "Back"
+    _frosty_menu_row "$C_CYAN"   "[4]" "Sidebar (free)"
+    _frosty_menu_row "$C_PURPLE" "[5]" "Install from URL (.blueprint)"
+    _frosty_menu_row "$C_PURPLE" "[6]" "Install from file (.blueprint)"
+    _frosty_menu_row "$C_ICE"    "[7]" "List installed extensions"
+    _frosty_menu_row "$C_RED"    "[8]" "Remove an extension"
+    _frosty_menu_row "$C_YELLOW" "[9]" "Catalog / where to get files"
+    _frosty_menu_row "$C_BLUE"   "[0]" "Back"
     echo -e "${C_FROST}${C_BOLD}╚════════════════════════════════════════════════╝${C_RESET}"
     echo ""
-    read -rp "  Select an option [1-9]: " ext_choice
+    read -rp "  Select an option [0-9]: " ext_choice
 
     case "$ext_choice" in
         1) install_modrinth_plugin_installer ;;
         2) install_modpack_installer ;;
         3) install_subdomain_manager ;;
-        4) install_blueprint_from_url ;;
-        5) install_blueprint_from_file ;;
-        6) list_blueprint_extensions ;;
-        7) remove_blueprint_extension ;;
-        8) show_extension_catalog ;;
-        9) return 0 ;;
+        4) install_sidebar_extension ;;
+        5) install_blueprint_from_url ;;
+        6) install_blueprint_from_file ;;
+        7) list_blueprint_extensions ;;
+        8) remove_blueprint_extension ;;
+        9) show_extension_catalog ;;
+        0) return 0 ;;
         *) echo -e "${C_RED}Invalid option.${C_RESET}"; sleep 1 ;;
     esac
 
     echo ""
     read -rp "  Press Enter to continue..." _
     show_extensions_submenu
+}
+
+show_abyss_submenu() {
+    clear
+    print_banner
+    echo -e "${C_FROST}${C_BOLD}╔════════════════════════════════════════════════╗${C_RESET}"
+    echo -e "${C_FROST}${C_BOLD}║${C_RESET}$(_frosty_center "${C_ICE}${C_BOLD}A B Y S S   F A M I L Y${C_RESET}" 48)${C_FROST}${C_BOLD}║${C_RESET}"
+    echo -e "${C_FROST}${C_BOLD}╠════════════════════════════════════════════════╣${C_RESET}"
+    _frosty_menu_row "$C_PURPLE" "[1]" "Abyss Purple"
+    _frosty_menu_row "$C_YELLOW" "[2]" "Amber Abyss"
+    _frosty_menu_row "$C_RED"    "[3]" "Crimson Abyss"
+    _frosty_menu_row "$C_GREEN"  "[4]" "Emerald Abyss"
+    _frosty_menu_row "$C_BLUE"   "[5]" "Back"
+    echo -e "${C_FROST}${C_BOLD}╚════════════════════════════════════════════════╝${C_RESET}"
+    echo ""
+    read -rp "  Select an option [1-5]: " ab_choice
+    case "$ab_choice" in
+        1) install_abyss_purple_theme ;;
+        2) install_amber_abyss_theme ;;
+        3) install_crimson_abyss_theme ;;
+        4) install_emerald_abyss_theme ;;
+        5) return 0 ;;
+        *) echo -e "${C_RED}Invalid option.${C_RESET}"; sleep 1 ;;
+    esac
+    echo ""
+    read -rp "  Press Enter to continue..." _
+    show_abyss_submenu
 }
 
 show_themes_only_submenu() {
@@ -629,7 +678,7 @@ show_themes_only_submenu() {
     echo -e "${C_FROST}${C_BOLD}╠════════════════════════════════════════════════╣${C_RESET}"
     _frosty_menu_row "$C_PURPLE" "[1]" "NookTheme (sidebar theme)"
     _frosty_menu_row "$C_PURPLE" "[2]" "Darkenate (dark, Blueprint)"
-    _frosty_menu_row "$C_PURPLE" "[3]" "Abyss Purple (dark/purple)"
+    _frosty_menu_row "$C_PURPLE" "[3]" "Abyss family >  (Purple/Amber/...)"
     _frosty_menu_row "$C_PURPLE" "[4]" "Recolor (colour scheme)"
     _frosty_menu_row "$C_PURPLE" "[5]" "NEOBRUTALIS (full overlay)"
     _frosty_menu_row "$C_GREEN"  "[6]" "Nebula (purchased)"
@@ -642,7 +691,7 @@ show_themes_only_submenu() {
     case "$theme_choice" in
         1) install_nook_theme ;;
         2) install_darkenate_theme ;;
-        3) install_abyss_purple_theme ;;
+        3) show_abyss_submenu; show_themes_only_submenu; return 0 ;;
         4) install_recolor_theme ;;
         5) install_neobrutalis_theme ;;
         6) install_nebula_theme ;;
