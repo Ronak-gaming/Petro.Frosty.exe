@@ -214,7 +214,24 @@ repair_all_services() {
 
         if echo "$artisan_check" | grep -q "^Laravel Framework"; then
             _frosty_ok "Panel application boots cleanly ($artisan_check)"
-        elif echo "$artisan_check" | grep -qi "extension\|composer.json requires"; then
+        elif echo "$artisan_check" | grep -qE "extensionfs\.php|\.blueprint/extensions/blueprint"; then
+            _frosty_warn "Blueprint's core files are missing (.blueprint/extensions/blueprint) — restoring them"
+            load_module "panel_themes.sh"
+            ( cd "$panel_dir" && "php${FROSTY_PHP_VERSION:-8.3}" artisan down >/dev/null 2>&1 )
+            if blueprint_core_repair; then
+                artisan_check="$(cd "$panel_dir" && "php${FROSTY_PHP_VERSION:-8.3}" artisan --version 2>&1)"
+                if echo "$artisan_check" | grep -q "^Laravel Framework"; then
+                    ( cd "$panel_dir" && "php${FROSTY_PHP_VERSION:-8.3}" artisan up >/dev/null 2>&1 )
+                    _frosty_ok "Panel boots cleanly again ($artisan_check)"
+                else
+                    _frosty_fail "Core files restored, but the panel still fails to boot — panel left in maintenance mode"
+                    echo "$artisan_check" | head -10 | sed 's/^/    /'
+                    _frosty_warn "Next step: Themes & Extensions -> Install Blueprint Framework (re-runs the Blueprint installer)"
+                fi
+            else
+                _frosty_fail "Could not restore Blueprint's core files — panel left in maintenance mode"
+            fi
+        elif echo "$artisan_check" | grep -qiE "php extension|ext-[a-z]+|composer.json requires|your requirements could not be resolved|vendor/autoload"; then
             _frosty_warn "Panel fails to boot — looks like a missing-PHP-extension/composer mismatch, attempting auto-fix"
             ( cd "$panel_dir" && "php${FROSTY_PHP_VERSION:-8.3}" artisan down >/dev/null 2>&1 )
             ( cd "$panel_dir" && COMPOSER_ALLOW_SUPERUSER=1 COMPOSER_MEMORY_LIMIT=-1 timeout 600 \
