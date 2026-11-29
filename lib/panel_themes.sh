@@ -409,6 +409,12 @@ install_sidebar_extension() {
         "https://github.com/zephrynis/ptero-sidebar/releases/latest/download/sidebar.blueprint" "sidebar"
 }
 
+# h3l2f's Xlpanel theme (GPL) — the .blueprint file in the author's own repository
+install_xlpanel_theme() {
+    _frosty_bp_install_release "Xlpanel theme" \
+        "https://raw.githubusercontent.com/h3l2f/xlpanel/master/xlpaneltheme.blueprint" "xlpaneltheme"
+}
+
 install_modrinth_plugin_installer() {
     _frosty_bp_install_release "Modrinth Browser (Minecraft plugin installer)" \
         "https://github.com/fernsehheft/BluePrint-Free-Plugins-Extension/releases/latest/download/modrinthbrowser.blueprint" "modrinthbrowser"
@@ -640,7 +646,7 @@ show_extension_catalog() {
     echo ""
     echo -e "${C_CYAN:-}== Themes & Extensions — what is available ==${C_RESET:-}"
     echo -e "${C_GREEN:-}  Free, one-click (downloaded from their official GitHub):${C_RESET:-}"
-    echo "    Themes ...... NookTheme, Darkenate, Abyss Purple/Amber/Crimson/Emerald, Recolor, NEOBRUTALIS"
+    echo "    Themes ...... NookTheme, Darkenate, Abyss Purple/Amber/Crimson/Emerald, Recolor, Xlpanel, NEOBRUTALIS"
     echo "    Extensions .. Modrinth Browser (plugin installer), Sidebar"
     echo "    (each one is fetched from its original author's official release)"
     echo ""
@@ -731,23 +737,25 @@ show_themes_only_submenu() {
     _frosty_menu_row "$C_PURPLE" "[2]" "Darkenate (dark, Blueprint)"
     _frosty_menu_row "$C_PURPLE" "[3]" "Abyss family >  (Purple/Amber/...)"
     _frosty_menu_row "$C_PURPLE" "[4]" "Recolor (colour scheme)"
-    _frosty_menu_row "$C_PURPLE" "[5]" "NEOBRUTALIS (full overlay)"
-    _frosty_menu_row "$C_GREEN"  "[6]" "Nebula (purchased)"
-    _frosty_menu_row "$C_CYAN"   "[7]" "Install theme from file (.blueprint)"
-    _frosty_menu_row "$C_BLUE"   "[8]" "Back"
+    _frosty_menu_row "$C_PURPLE" "[5]" "Xlpanel theme"
+    _frosty_menu_row "$C_PURPLE" "[6]" "NEOBRUTALIS (full overlay)"
+    _frosty_menu_row "$C_GREEN"  "[7]" "Nebula (purchased)"
+    _frosty_menu_row "$C_CYAN"   "[8]" "Install theme from file (.blueprint)"
+    _frosty_menu_row "$C_BLUE"   "[9]" "Back"
     echo -e "${C_FROST}${C_BOLD}╚════════════════════════════════════════════════╝${C_RESET}"
     echo ""
-    read -rp "  Select an option [1-8]: " theme_choice
+    read -rp "  Select an option [1-9]: " theme_choice
 
     case "$theme_choice" in
         1) install_nook_theme ;;
         2) install_darkenate_theme ;;
         3) show_abyss_submenu; show_themes_only_submenu; return 0 ;;
         4) install_recolor_theme ;;
-        5) install_neobrutalis_theme ;;
-        6) install_nebula_theme ;;
-        7) install_blueprint_from_file ;;
-        8) return 0 ;;
+        5) install_xlpanel_theme ;;
+        6) install_neobrutalis_theme ;;
+        7) install_nebula_theme ;;
+        8) install_blueprint_from_file ;;
+        9) return 0 ;;
         *) echo -e "${C_RED}Invalid option.${C_RESET}"; sleep 1 ;;
     esac
 
