@@ -3,7 +3,7 @@
 # ============================================================
 #   FROSTYY && SHIVAMBROOG
 #   Pterodactyl Blueprint Control Hub
-#   Custom Edition v2.0
+#   Custom Edition v2.0 (fixed)
 # ============================================================
 
 # Root protection
@@ -30,7 +30,18 @@ BC='\033[1;36m'
 BM='\033[1;35m'
 BW='\033[1;97m'
 
-PANEL="/var/www/pterodactyl"
+# Panel path: override with PANEL=/path ./frostyy.sh
+# Auto-detect: default path first, then Docker path /app
+if [[ -z "$PANEL" ]]; then
+    if [[ -f "/var/www/pterodactyl/blueprint.sh" ]]; then
+        PANEL="/var/www/pterodactyl"
+    elif [[ -f "/app/blueprint.sh" ]]; then
+        PANEL="/app"
+    else
+        PANEL="/var/www/pterodactyl"
+    fi
+fi
+
 EXTENSIONS="$PANEL/storage/extensions"
 URL="https://github.com/ytmcnet-byte/ptero-addons/raw/refs/heads/main/thame/Extension"
 
@@ -165,6 +176,23 @@ is_installed() {
 }
 
 # ============================================================
+# BLUEPRINT RUNNER (FIX)
+# Wrapper "blueprint" read PTERODACTYL_DIRECTORY env var.
+# Var may point to /app (Docker default) = blueprint.sh missing.
+# Force var to real panel path, call blueprint.sh direct.
+# ============================================================
+
+run_bp() {
+    export PTERODACTYL_DIRECTORY="$PANEL"
+
+    if [[ -f "$PANEL/blueprint.sh" ]]; then
+        bash "$PANEL/blueprint.sh" "$@"
+    else
+        blueprint "$@"
+    fi
+}
+
+# ============================================================
 # DOWNLOAD
 # ============================================================
 
@@ -207,8 +235,8 @@ run_blueprint() {
         return 1
     fi
 
-    if ! command -v blueprint >/dev/null 2>&1; then
-        echo -e "${R}Blueprint CLI was not found in PATH.${N}"
+    if [[ ! -f "$PANEL/blueprint.sh" ]] && ! command -v blueprint >/dev/null 2>&1; then
+        echo -e "${R}Blueprint not found in $PANEL and not in PATH.${N}"
         return 1
     fi
 
@@ -225,7 +253,7 @@ run_blueprint() {
         read -r -p "Install $id? [y/N]: " confirm
 
         if [[ "$confirm" =~ ^[Yy]$ ]]; then
-            blueprint -i "$name"
+            run_bp -i "$name"
             local result=$?
             rm -f "$PANEL/$name"
 
@@ -246,7 +274,7 @@ run_blueprint() {
         read -r -p "Confirm removal? [y/N]: " confirm
 
         if [[ "$confirm" =~ ^[Yy]$ ]]; then
-            yes | blueprint -r "$id"
+            yes | run_bp -r "$id"
         else
             echo -e "${Y}[SKIPPED]${N} $id"
         fi
