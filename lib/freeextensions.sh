@@ -184,6 +184,13 @@ is_installed() {
 
 run_bp() {
     export PTERODACTYL_DIRECTORY="$PANEL"
+    export FOLDER="$PANEL"
+    export BLUEPRINT__FOLDER="$PANEL"
+
+    # blueprint.sh may hardcode /app (Docker path). Link it to real panel.
+    if [[ "$PANEL" != "/app" && ! -e /app ]]; then
+        ln -s "$PANEL" /app
+    fi
 
     if [[ -f "$PANEL/blueprint.sh" ]]; then
         bash "$PANEL/blueprint.sh" "$@"
