@@ -43,6 +43,8 @@ declare -A FROSTY_MODULE_MARKERS=(
     [jtg_panel.sh]=run_jtg_panel_flow
     [vps_bot.sh]=run_vps_bot_flow
     [panel_themes.sh]=run_themes_flow
+    [freethemes.sh]=run_free_themes_flow
+    [freeextensions.sh]=run_free_extensions_flow
     [docker_health.sh]=docker_health_check
 )
 
