@@ -253,6 +253,57 @@ declare -F _frosty_menu_row >/dev/null 2>&1 || _frosty_menu_row() {
 _frosty_panel_dir() { echo "${FROSTY_PANEL_DIR:-/var/www/pterodactyl}"; }
 
 # Panel present + Blueprint present (offers to install it).
+# Restores Blueprint's OWN core files (.blueprint/extensions/blueprint/...) when they are missing or emptied
+# (symptom: "require(.../.blueprint/extensions/blueprint/private/extensionfs.php): Failed to open stream").
+# Never overwrites files that exist; rebuilds the installed-extensions list from the extension folders.
+blueprint_core_repair() {
+    local panel_dir php_bin work zip="" d src dst
+    panel_dir="$(_frosty_panel_dir)"; php_bin="php${FROSTY_PHP_VERSION:-8.3}"
+    [[ -f "${panel_dir}/artisan" ]] || { _frosty_fail "Panel not found at ${panel_dir}"; return 1; }
+    command -v unzip >/dev/null 2>&1 || DEBIAN_FRONTEND=noninteractive apt-get install -y unzip >/dev/null 2>&1
+
+    work="$(mktemp -d /tmp/frosty_bpfix_XXXXXX)"
+    for d in "${FROSTY_BLUEPRINT_ZIP:-}" "${FROSTY_PRIVATE_DIR:-/opt/frosty-private}/blueprint-release.zip" \
+             "${FROSTY_PRIVATE_DIR:-/opt/frosty-private}/release.zip" /root/blueprint-release.zip; do
+        [[ -n "$d" && -f "$d" ]] && unzip -l "$d" 2>/dev/null | grep -q " blueprint.sh$" && { zip="$d"; break; }
+    done
+    if [[ -z "$zip" ]]; then
+        zip="${work}/release.zip"
+        if ! timeout 120 curl -fL -o "$zip" "https://github.com/BlueprintFramework/framework/releases/latest/download/release.zip" >"${work}/dl.log" 2>&1; then
+            _frosty_fail "Could not download the Blueprint release — see ${work}/dl.log"; return 1
+        fi
+    fi
+    if ! unzip -q -o "$zip" 'blueprint/extensions/blueprint/*' -d "$work" 2>/dev/null; then
+        _frosty_fail "That release does not contain Blueprint's core folder"; rm -rf "$work"; return 1
+    fi
+
+    src="${work}/blueprint/extensions/blueprint"
+    dst="${panel_dir}/.blueprint/extensions/blueprint"
+    mkdir -p "$dst"
+    # a dangling symlink where the private folder should be would swallow the copy
+    [[ -L "${dst}/private" && ! -e "${dst}/private" ]] && rm -f "${dst}/private"
+    cp -a --update=none "${src}/." "${dst}/" 2>/dev/null || cp -an "${src}/." "${dst}/"
+    _frosty_ok "Blueprint core files restored (existing files were not overwritten)"
+
+    # Rebuild the list of installed extensions if the list is empty
+    local db="${dst}/private/db/installed_extensions" id n=0
+    mkdir -p "${dst}/private/db"
+    if [[ ! -s "$db" ]]; then
+        : > "$db"
+        for d in "${panel_dir}"/.blueprint/extensions/*/; do
+            id="$(basename "$d")"
+            [[ "$id" == "blueprint" ]] && continue
+            printf '|%s,' "$id" >> "$db"; n=$(( n + 1 ))
+        done
+        [[ $n -gt 0 ]] && _frosty_ok "Rebuilt the installed-extensions list (${n} found)"
+    fi
+
+    chown -R www-data:www-data "${panel_dir}/.blueprint" 2>/dev/null
+    ( cd "$panel_dir" && "$php_bin" artisan optimize:clear >/dev/null 2>&1 )
+    rm -rf "$work"
+    return 0
+}
+
 _frosty_bp_ready() {
     local panel_dir; panel_dir="$(_frosty_panel_dir)"
     if [[ ! -f "${panel_dir}/artisan" ]]; then
