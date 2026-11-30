@@ -2,6 +2,15 @@
 set -uo pipefail
 
 _FROSTY_PM2_BIN_CACHE=""
+
+# A pm2 that is merely *present* is not enough: it must actually run (a pm2 whose node is missing or
+# incompatible prints nothing). Returns 0 only if "$1 -v" prints a version number.
+_frosty_pm2_works() {
+    local v
+    v="$("$1" -v 2>/dev/null | tail -n 1)"
+    [[ "$v" =~ ^[0-9]+\.[0-9]+ ]]
+}
+
 _frosty_pm2_bin() {
     if [[ -n "$_FROSTY_PM2_BIN_CACHE" && -f "$_FROSTY_PM2_BIN_CACHE" ]]; then
         echo "$_FROSTY_PM2_BIN_CACHE"
@@ -11,7 +20,7 @@ _frosty_pm2_bin() {
     hash -r 2>/dev/null
     local on_path
     on_path="$(type -P pm2 2>/dev/null)"
-    if [[ -n "$on_path" ]]; then
+    if [[ -n "$on_path" ]] && _frosty_pm2_works "$on_path"; then
         _FROSTY_PM2_BIN_CACHE="$on_path"
         echo "$_FROSTY_PM2_BIN_CACHE"
         return 0
@@ -24,7 +33,7 @@ _frosty_pm2_bin() {
         "/usr/local/lib/node_modules/pm2/bin/pm2" \
         "/usr/lib/node_modules/pm2/bin/pm2" \
         "${HOME}/.npm-global/lib/node_modules/pm2/bin/pm2"; do
-        if [[ -n "$candidate" && -f "$candidate" ]]; then
+        if [[ -n "$candidate" && -f "$candidate" ]] && _frosty_pm2_works "$candidate"; then
             _FROSTY_PM2_BIN_CACHE="$candidate"
             echo "$candidate"
             return 0
@@ -50,6 +59,14 @@ _frosty_ensure_pm2_always() {
     if [[ -n "$(_frosty_pm2_bin)" ]]; then
         _frosty_ok "pm2 already installed: $("$(_frosty_pm2_bin)" -v 2>/dev/null | tail -n 1)"
         return 0
+    fi
+
+    # pm2 exists on PATH but does not run — say why, then reinstall it below
+    local broken
+    broken="$(type -P pm2 2>/dev/null)"
+    if [[ -n "$broken" ]]; then
+        _frosty_warn "pm2 found at ${broken} but it does not run: $("$broken" -v 2>&1 | head -n 2 | tr '\n' ' ')"
+        _frosty_warn "Re-installing pm2 (node: $(command -v node 2>/dev/null || echo 'not found'))"
     fi
 
     if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then
