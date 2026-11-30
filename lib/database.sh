@@ -1,6 +1,45 @@
 #!/usr/bin/env bash
 set -uo pipefail
 
+# ── MariaDB without systemd (Docker/Codespaces/LXC): runtime dirs, data dir, and readable failures ──
+_frosty_mariadb_prepare_runtime() {
+    local user="${FROSTY_MYSQL_USER:-mysql}" run="${FROSTY_MYSQL_RUN:-/run/mysqld}" data="${FROSTY_MYSQL_DATA:-/var/lib/mysql}"
+    getent passwd "$user" >/dev/null 2>&1 || useradd -r -s /usr/sbin/nologin "$user" >/dev/null 2>&1
+    mkdir -p "$run" "$data" /var/log/mysql
+    chown "$user":"$user" "$run" /var/log/mysql 2>/dev/null
+    # first start in a container: the package's post-install could not initialise the data directory
+    if [[ ! -d "${data}/mysql" ]]; then
+        echo "    Initialising the MariaDB data directory..."
+        if command -v mariadb-install-db >/dev/null 2>&1; then
+            mariadb-install-db --user="$user" --datadir="$data" >/tmp/frosty_mariadb_initdb.log 2>&1
+        elif command -v mysql_install_db >/dev/null 2>&1; then
+            mysql_install_db --user="$user" --datadir="$data" >/tmp/frosty_mariadb_initdb.log 2>&1
+        fi
+    fi
+    chown -R "$user":"$user" "$data" 2>/dev/null
+}
+
+# Prints the real reason MariaDB did not stay up (pm2 log files + MariaDB's own error log).
+_frosty_mariadb_show_failure() {
+    local f text="" shown=0
+    for f in "${HOME}/.pm2/logs/mariadb-error.log" "${HOME}/.pm2/logs/mariadb-out.log" \
+             /var/log/mysql/error.log /var/lib/mysql/*.err /tmp/frosty_mariadb_initdb.log; do
+        [[ -f "$f" && -s "$f" ]] || continue
+        echo "    --- ${f} (last lines)"
+        tail -n 12 "$f" | sed 's/^/      /'
+        text+="$(tail -n 40 "$f")"$'\n'; shown=1
+    done
+    [[ $shown -eq 0 ]] && echo "    (no MariaDB log output found — run: /usr/sbin/mariadbd --user=mysql   to see the error directly)"
+    local t="${text,,}"
+    case "$t" in
+        *"unable to lock"*|*"already in use"*|*"address already in use"*) echo "    Cause: another MariaDB/MySQL is already running on this data directory/port (stop it: pkill -f mariadbd)." ;;
+        *"permission denied"*|*"errcode: 13"*) echo "    Cause: permission problem on /run/mysqld or /var/lib/mysql (run: chown -R mysql:mysql /run/mysqld /var/lib/mysql)." ;;
+        *"can't create/write to file"*|*"no such file or directory"*"mysqld"*) echo "    Cause: /run/mysqld is missing (the installer now creates it)." ;;
+        *"table 'mysql."*|*"mysql.plugin"*|*"is not a valid"*|*"can't open the mysql"*) echo "    Cause: the data directory is not initialised/corrupt (try: mariadb-install-db --user=mysql --datadir=/var/lib/mysql)." ;;
+        *"out of memory"*|*"cannot allocate memory"*) echo "    Cause: not enough free RAM for MariaDB." ;;
+    esac
+}
+
 install_database() {
     echo ""
     echo "== Installing MariaDB =="
@@ -57,11 +96,12 @@ install_database() {
             _frosty_fail "pm2 setup failed — cannot start MariaDB persistently"
             return 1
         fi
+        _frosty_mariadb_prepare_runtime
         # mariadbd runs in the foreground by default (no daemon flag),
         # which is exactly what pm2 needs to supervise it.
         if ! _frosty_pm2_start "mariadb" "/" "/usr/sbin/mariadbd" "--user=mysql"; then
-            echo "    pm2 logs:"
-            pm2 logs mariadb --lines 20 --nostream 2>/dev/null
+            echo "    Why MariaDB did not stay up:"
+            _frosty_mariadb_show_failure
             return 1
         fi
         sleep 2
