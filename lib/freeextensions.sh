@@ -3,7 +3,7 @@
 # ============================================================
 #   FROSTYY && SHIVAMBROOG
 #   Pterodactyl Blueprint Control Hub
-#   Custom Edition v2.0 (fixed)
+#   Custom Edition v2.0
 # ============================================================
 
 # Root protection
@@ -30,18 +30,7 @@ BC='\033[1;36m'
 BM='\033[1;35m'
 BW='\033[1;97m'
 
-# Panel path: override with PANEL=/path ./frostyy.sh
-# Auto-detect: default path first, then Docker path /app
-if [[ -z "$PANEL" ]]; then
-    if [[ -f "/var/www/pterodactyl/blueprint.sh" ]]; then
-        PANEL="/var/www/pterodactyl"
-    elif [[ -f "/app/blueprint.sh" ]]; then
-        PANEL="/app"
-    else
-        PANEL="/var/www/pterodactyl"
-    fi
-fi
-
+PANEL="/var/www/pterodactyl"
 EXTENSIONS="$PANEL/storage/extensions"
 URL="https://github.com/ytmcnet-byte/ptero-addons/raw/refs/heads/main/thame/Extension"
 
@@ -130,12 +119,18 @@ show_header() {
 
     echo -e "${BC}"
     cat <<'BANNER'
-███████╗██████╗  ██████╗ ███████╗████████╗██╗   ██╗██╗   ██╗
-██╔════╝██╔══██╗██╔═══██╗██╔════╝╚══██╔══╝╚██╗ ██╔╝╚██╗ ██╔╝
-█████╗  ██████╔╝██║   ██║███████╗   ██║    ╚████╔╝  ╚████╔╝ 
-██╔══╝  ██╔══██╗██║   ██║╚════██║   ██║     ╚██╔╝    ╚██╔╝  
-██║     ██║  ██║╚██████╔╝███████║   ██║      ██║      ██║   
-╚═╝     ╚═╝  ╚═╝ ╚═════╝ ╚══════╝   ╚═╝      ╚═╝      ╚═╝   
+  ______ ____   ___  ____ _____ __   __
+ |  ____|  _ \ / _ \ / ___|_   _|\ \ / /
+ | |__  | |_) | | | | /   | | |   \ V /
+ |  __| |  _ <| |_| | \___| | |    | |
+ | |____| |_) | |_| | |___  | |    | |
+ |______|____/ \___/ \____| |_|    |_|
+
+  ____  _   _ _____ _   _    _    __  __
+ / ___|| | | |_   _| | | |  / \  |  \/  |
+ \___ \| |_| | | | | |_| | / _ \ | |\/| |
+  ___) |  _  | | | |  _  |/ ___ \| |  | |
+ |____/|_| |_| |_| |_| |_/_/   \_\_|  |_|
 BANNER
 
     echo -e "${BY}"
@@ -167,30 +162,6 @@ is_selected() {
 
 is_installed() {
     [[ -d "$EXTENSIONS/${1%.blueprint}" ]]
-}
-
-# ============================================================
-# BLUEPRINT RUNNER (FIX)
-# Wrapper "blueprint" read PTERODACTYL_DIRECTORY env var.
-# Var may point to /app (Docker default) = blueprint.sh missing.
-# Force var to real panel path, call blueprint.sh direct.
-# ============================================================
-
-run_bp() {
-    export PTERODACTYL_DIRECTORY="$PANEL"
-    export FOLDER="$PANEL"
-    export BLUEPRINT__FOLDER="$PANEL"
-
-    # blueprint.sh may hardcode /app (Docker path). Link it to real panel.
-    if [[ "$PANEL" != "/app" && ! -e /app ]]; then
-        ln -s "$PANEL" /app
-    fi
-
-    if [[ -f "$PANEL/blueprint.sh" ]]; then
-        bash "$PANEL/blueprint.sh" "$@"
-    else
-        blueprint "$@"
-    fi
 }
 
 # ============================================================
@@ -236,8 +207,8 @@ run_blueprint() {
         return 1
     fi
 
-    if [[ ! -f "$PANEL/blueprint.sh" ]] && ! command -v blueprint >/dev/null 2>&1; then
-        echo -e "${R}Blueprint not found in $PANEL and not in PATH.${N}"
+    if ! command -v blueprint >/dev/null 2>&1; then
+        echo -e "${R}Blueprint CLI was not found in PATH.${N}"
         return 1
     fi
 
@@ -254,7 +225,7 @@ run_blueprint() {
         read -r -p "Install $id? [y/N]: " confirm
 
         if [[ "$confirm" =~ ^[Yy]$ ]]; then
-            run_bp -i "$name"
+            blueprint -i "$name"
             local result=$?
             rm -f "$PANEL/$name"
 
@@ -275,7 +246,7 @@ run_blueprint() {
         read -r -p "Confirm removal? [y/N]: " confirm
 
         if [[ "$confirm" =~ ^[Yy]$ ]]; then
-            yes | run_bp -r "$id"
+            yes | blueprint -r "$id"
         else
             echo -e "${Y}[SKIPPED]${N} $id"
         fi
