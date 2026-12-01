@@ -164,6 +164,42 @@ _frosty_check_panel_http() {
     return 1
 }
 
+_frosty_reload_panel_fpm() {
+    local fpm_pattern="$1" pid
+    if [[ -d /run/systemd/system ]] &&
+        systemctl reload "php${FROSTY_PHP_VERSION:-8.3}-fpm"; then
+        return 0
+    fi
+    # PHP-FPM also supports a graceful reload outside systemd. Require a
+    # single root-owned master for the configured PHP version.
+    pid="$(pgrep -u 0 -f "^php-fpm: $fpm_pattern$")" || return 1
+    [[ "$pid" =~ ^[1-9][0-9]*$ ]] && kill -USR2 "$pid"
+}
+
+_frosty_verify_panel_http() {
+    local panel_dir="$1" fpm_pattern="$2" result composer
+    if result="$(_frosty_check_panel_http "$panel_dir")"; then
+        printf '%s\n' "$result"
+        return 0
+    fi
+
+    composer="$panel_dir/app/Http/ViewComposers/AssetComposer.php"
+    if [[ "$result" == *"BlueprintAdminLibrary::dbGetMany()"* ]] &&
+        grep -Fq -- "->dbGet('blueprint', 'flags:disable_attribution')" "$composer" 2>/dev/null &&
+        ! grep -Fq -- '->dbGetMany(' "$composer" 2>/dev/null; then
+        _frosty_warn "The web request still used the old Blueprint call. Reloading PHP-FPM and checking again."
+        if _frosty_reload_panel_fpm "$fpm_pattern"; then
+            sleep 2
+            _frosty_check_panel_http "$panel_dir"
+            return $?
+        fi
+        _frosty_warn "Could not reload the configured PHP-FPM service"
+    fi
+
+    printf '%s\n' "$result"
+    return 1
+}
+
 repair_all_services() (
     # A panel update can remove the directory the installer was launched from.
     if ! pwd -P >/dev/null 2>&1; then
@@ -462,7 +498,7 @@ repair_all_services() (
         if ! _frosty_repair_blueprint_asset_composer "$panel_dir"; then
             _frosty_warn "Could not apply the Blueprint AssetComposer compatibility fix"
         fi
-        _frosty_check_panel_http "$panel_dir" || return 1
+        _frosty_verify_panel_http "$panel_dir" "$fpm_pattern" || return 1
     fi
     (( cf_failed == 0 )) || return 1
 
