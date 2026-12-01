@@ -32,7 +32,11 @@ _frosty_repair_blueprint_route() (
             }
         ')" || return 1
         [[ "$entry" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_./-]*\.php$ && "$entry" != *..* ]] || return 1
-        unzip -p "$archive" "$entry" >"$temp/router.php" &&
+        # Blueprint expands extension identifiers before copying router templates.
+        unzip -p "$archive" "$entry" |
+            sed -e 's/!{identifier}/{__BP_ESCAPED__identifier}/g' \
+                -e "s/{identifier}/$id/g" \
+                -e 's/{__BP_ESCAPED__identifier}/{identifier}/g' >"$temp/router.php" &&
             [[ -s "$temp/router.php" ]] &&
             "php${FROSTY_PHP_VERSION:-8.3}" -l "$temp/router.php" >/dev/null &&
             mkdir -p -- "${router%/*}" &&
