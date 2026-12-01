@@ -41,7 +41,11 @@ _frosty_repair_blueprint_route() (
 
     [[ -f "$route" ]] && return 0  # The restored router can resolve a dangling link.
     mkdir -p -- "${route%/*}" || return 1
-    ln -srT -- "$router" "$route"
+    if [[ -L "$route" ]]; then
+        ln -srfT -- "$router" "$route"  # Replace a dangling link left by a panel move.
+    else
+        ln -srT -- "$router" "$route"
+    fi
 )
 
 _frosty_repair_http_status() {
@@ -264,16 +268,17 @@ repair_all_services() {
     local panel_dir="${FROSTY_PANEL_DIR:-/var/www/pterodactyl}"
     if [[ -f "${panel_dir}/artisan" ]]; then
         local artisan_check route_error scope id repaired=0 booted=0
-        local route_pattern='^(web|client|application)/([a-zA-Z0-9_-]+)\.php\): Failed to open stream: No such file or directory'
+        local route_pattern='require(_once)?[[:space:]]*\([^)]*/routes/blueprint/(web|client|application)/([a-zA-Z0-9_-]+)\.php\)[[:space:]]*:[[:space:]]*Failed[[:space:]]+to[[:space:]]+open[[:space:]]+stream[[:space:]]*:[[:space:]]*No[[:space:]]+such[[:space:]]+file[[:space:]]+or[[:space:]]+directory'
         while true; do
-            if artisan_check="$(cd "$panel_dir" && "php${FROSTY_PHP_VERSION:-8.3}" artisan --version 2>&1)"; then
+            if artisan_check="$(cd "$panel_dir" && "php${FROSTY_PHP_VERSION:-8.3}" artisan --version --no-ansi 2>&1)"; then
                 booted=1
                 break
             fi
-            route_error="${artisan_check#*"($panel_dir/routes/blueprint/"}"
-            [[ "$route_error" != "$artisan_check" && "$route_error" =~ $route_pattern ]] || break
-            scope="${BASH_REMATCH[1]}"
-            id="${BASH_REMATCH[2]}"
+            # Symfony can decorate and wrap the diagnostic to fit the terminal.
+            route_error="$(printf '%s\n' "$artisan_check" | sed $'s/\033\\[[0-9;]*m//g')"
+            [[ "$route_error" =~ $route_pattern ]] || break
+            scope="${BASH_REMATCH[2]}"
+            id="${BASH_REMATCH[3]}"
             _frosty_warn "Blueprint router $scope/$id.php is missing — restoring it"
             if ! _frosty_repair_blueprint_route "$panel_dir" "$scope" "$id"; then
                 _frosty_fail "Could not restore Blueprint router $scope/$id.php from the installed files or bundled package"
@@ -338,10 +343,9 @@ repair_all_services() {
                 _frosty_fail "Auto-fix composer install failed — see /tmp/frosty_repair_composer.log, panel left in maintenance mode"
             fi
         else
-            _frosty_fail "Panel application fails to boot — a broken service provider or missing file is likely"
-            echo "$artisan_check" | head -10 | sed 's/^/    /'
-            _frosty_warn "Common cause: a partially-installed Blueprint extension registered in app/Providers/AppServiceProvider.php"
-            _frosty_warn "Check: grep -n Blueprint ${panel_dir}/app/Providers/AppServiceProvider.php"
+            _frosty_fail "Panel application fails to boot"
+            printf '%s\n' "$artisan_check" | sed -n '1,10s/^/    /p'
+            return 1
         fi
     fi
 
