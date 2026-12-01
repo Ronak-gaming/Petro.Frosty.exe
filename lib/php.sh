@@ -5,6 +5,16 @@
 
 set -uo pipefail
 
+# Self-healing apt helpers (lib/selfheal.sh). If that file is missing, plain apt is used so nothing breaks.
+declare -F frosty_apt_update >/dev/null 2>&1 || load_module "selfheal.sh" >/dev/null 2>&1 || true
+declare -F frosty_apt_update >/dev/null 2>&1 || frosty_apt_update() {
+    DEBIAN_FRONTEND=noninteractive apt-get update -y >"${1:-/tmp/frosty_apt_update.log}" 2>&1
+}
+declare -F frosty_apt_install >/dev/null 2>&1 || frosty_apt_install() {
+    local log="$1"; shift
+    DEBIAN_FRONTEND=noninteractive apt-get install -y "$@" >"$log" 2>&1
+}
+
 FROSTY_PHP_VERSION="8.3"
 
 FROSTY_PHP_PACKAGES=(
@@ -50,7 +60,7 @@ _frosty_add_php_ppa() {
     echo "    Adding PHP repository..."
 
     if ! dpkg -s software-properties-common >/dev/null 2>&1; then
-        DEBIAN_FRONTEND=noninteractive apt-get install -y software-properties-common ca-certificates lsb-release apt-transport-https curl >/tmp/frosty_php_ppa.log 2>&1
+        frosty_apt_install /tmp/frosty_php_ppa.log software-properties-common ca-certificates lsb-release apt-transport-https curl
     fi
 
     local os_id="${FROSTY_OS_ID:-}"
@@ -100,10 +110,10 @@ _frosty_add_php_ppa() {
         fi
     fi
 
-    if DEBIAN_FRONTEND=noninteractive apt-get update -y >>/tmp/frosty_php_ppa.log 2>&1; then
+    if frosty_apt_update /tmp/frosty_php_ppa_update.log; then
         return 0
     else
-        _frosty_fail "apt-get update after adding PHP repository failed — see /tmp/frosty_php_ppa.log"
+        _frosty_fail "apt-get update after adding PHP repository failed — see /tmp/frosty_php_ppa_update.log"
         return 1
     fi
 }
@@ -122,7 +132,7 @@ install_php() {
         fi
 
         echo "    Installing PHP ${FROSTY_PHP_VERSION} and extensions..."
-        if DEBIAN_FRONTEND=noninteractive apt-get install -y "${FROSTY_PHP_PACKAGES[@]}" >/tmp/frosty_php_install.log 2>&1; then
+        if frosty_apt_install /tmp/frosty_php_install.log "${FROSTY_PHP_PACKAGES[@]}"; then
             _frosty_ok "PHP ${FROSTY_PHP_VERSION} installed"
         else
             _frosty_fail "PHP installation failed — see /tmp/frosty_php_install.log"
@@ -195,7 +205,7 @@ install_php() {
 
     if [[ ${#missing_ext[@]} -gt 0 ]]; then
         _frosty_warn "Missing PHP extensions detected: ${missing_ext[*]} — reinstalling explicitly"
-        DEBIAN_FRONTEND=noninteractive apt-get update -y >/tmp/frosty_php_ext_retry.log 2>&1
+        frosty_apt_update /tmp/frosty_php_ext_retry.log
         local ext_pkgs=()
         for ext in "${missing_ext[@]}"; do
             case "$ext" in
@@ -204,7 +214,7 @@ install_php() {
                 *) ext_pkgs+=("php${FROSTY_PHP_VERSION}-${ext}") ;;
             esac
         done
-        DEBIAN_FRONTEND=noninteractive apt-get install -y "${ext_pkgs[@]}" >>/tmp/frosty_php_ext_retry.log 2>&1
+        frosty_apt_install /tmp/frosty_php_ext_install.log "${ext_pkgs[@]}"
 
         missing_ext=()
         for ext in "${FROSTY_PHP_REQUIRED_EXT[@]}"; do
