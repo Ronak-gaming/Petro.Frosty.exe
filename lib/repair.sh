@@ -63,6 +63,55 @@ _frosty_report_nginx_response() {
     esac
 }
 
+# A newer AssetComposer can survive a downgrade to the standalone 2024-08
+# admin library. Both APIs can read this single setting.
+_frosty_repair_blueprint_asset_composer() (
+    local panel_dir="$1" composer php_bin compatibility work backup
+    composer="$panel_dir/app/Http/ViewComposers/AssetComposer.php"
+    php_bin="php${FROSTY_PHP_VERSION:-8.3}"
+    [[ -f "$composer" && ! -L "$composer" ]] || return 0
+    grep -Fq -- '->dbGetMany(' "$composer" 2>/dev/null || return 0
+
+    compatibility="$(cd "$panel_dir" && runuser -u www-data -- "$php_bin" -r '
+        require "vendor/autoload.php";
+        $library = new ReflectionClass(
+            Pterodactyl\BlueprintFramework\Libraries\ExtensionLibrary\Admin\BlueprintAdminLibrary::class
+        );
+        echo !$library->hasMethod("dbGetMany")
+            && $library->hasMethod("dbGet") && $library->getMethod("dbGet")->isPublic()
+            ? "legacy" : "skip";
+    ')" || return 1
+    [[ "$compatibility" == legacy ]] || return 0
+
+    work="$(mktemp -d "${composer%/*}/.frosty-composer.XXXXXXXX")" || return 1
+    trap 'rm -rf -- "$work"' EXIT
+    cp -p -- "$composer" "$work/original.php" || return 1
+    "$php_bin" -- "$work/original.php" "$work/AssetComposer.php" <<'PHP' || return 1
+<?php
+$source = file_get_contents($argv[1]);
+$pattern = <<<'REGEX'
+~\$this->blueprint->dbGetMany\('blueprint',\s*\[\s*'flags:disable_attribution',?\s*\]\)~
+REGEX;
+$replacement = <<<'CODE'
+['flags:disable_attribution' => $this->blueprint->dbGet('blueprint', 'flags:disable_attribution')]
+CODE;
+$updated = preg_replace($pattern, $replacement, $source, -1, $count);
+if ($count !== 1 || $updated === null || file_put_contents($argv[2], $updated) === false) {
+    fwrite(STDERR, "Expected one Blueprint attribution lookup in AssetComposer.php.\n");
+    exit(1);
+}
+PHP
+    "$php_bin" -l "$work/AssetComposer.php" >/dev/null || return 1
+    chown --reference="$work/original.php" "$work/AssetComposer.php" &&
+        chmod --reference="$work/original.php" "$work/AssetComposer.php" || return 1
+    cmp -s -- "$composer" "$work/original.php" || return 1
+
+    backup="$(mktemp "${composer}.bak.XXXXXXXX")" || return 1
+    cp -p -- "$work/original.php" "$backup" &&
+        mv -fT -- "$work/AssetComposer.php" "$composer" || return 1
+    _frosty_ok "Patched Blueprint attribution lookup. Backup: $backup"
+)
+
 # Compare log offsets around a real web request. An old CLI exception can
 # otherwise look like the cause of the current HTTP failure.
 _frosty_check_panel_http() {
@@ -409,6 +458,9 @@ repair_all_services() (
             _frosty_fail "Panel application fails to boot"
             printf '%s\n' "$artisan_check" | sed -n '1,10s/^/    /p'
             return 1
+        fi
+        if ! _frosty_repair_blueprint_asset_composer "$panel_dir"; then
+            _frosty_warn "Could not apply the Blueprint AssetComposer compatibility fix"
         fi
         _frosty_check_panel_http "$panel_dir" || return 1
     fi
