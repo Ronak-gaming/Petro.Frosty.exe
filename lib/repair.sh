@@ -63,12 +63,68 @@ _frosty_report_nginx_response() {
     esac
 }
 
-repair_all_services() {
+# Compare log offsets around a real web request. An old CLI exception can
+# otherwise look like the cause of the current HTTP failure.
+_frosty_check_panel_http() {
+    local panel_dir="$1" log identity previous offset detail status
+    local -a service_logs=(
+        /var/log/nginx/pterodactyl.error.log
+        /var/log/nginx/error.log
+        "/var/log/php${FROSTY_PHP_VERSION:-8.3}-fpm.log"
+    )
+    local -A log_before=()
+    for log in "$panel_dir"/storage/logs/laravel*.log "${service_logs[@]}"; do
+        [[ -f "$log" && ! -L "$log" ]] || continue
+        identity="$(stat -c '%d:%i %s' -- "$log")" || continue
+        log_before["$log"]="$identity"
+    done
+
+    status="$(_frosty_repair_http_status)" || status=000
+    case "$status" in
+        [23][0-9][0-9])
+            _frosty_ok "Panel responding (HTTP $status)"
+            return 0
+            ;;
+    esac
+
+    _frosty_fail "Laravel boots, but the local panel request returned HTTP $status"
+    local found=0
+    for log in "$panel_dir"/storage/logs/laravel*.log "${service_logs[@]}"; do
+        [[ -f "$log" && ! -L "$log" ]] || continue
+        identity="$(stat -c '%d:%i %s' -- "$log")" || continue
+        previous="${log_before[$log]:-}"
+        offset=0
+        if [[ -n "$previous" && "${identity% *}" == "${previous% *}" && "${identity##* }" -ge "${previous##* }" ]]; then
+            offset="${previous##* }"
+        fi
+        detail="$(tail -c "+$((offset + 1))" -- "$log" | awk '
+            /^\[[^]]+\] [^ ]+\.(ERROR|CRITICAL|ALERT|EMERGENCY):/ || /\[(error|crit|alert|emerg)\]/ || /^\[[^]]+\] (ERROR|WARNING):/ {
+                sub(/ \{".*$/, "")
+                error = $0
+            }
+            END { if (error != "") print substr(error, 1, 500) }
+        ')"
+        if [[ -n "$detail" ]]; then
+            printf '    %s\n    %s\n' "$log" "$detail"
+            found=1
+        fi
+    done
+    if (( ! found )); then
+        _frosty_warn "No new error in the usual panel, nginx, or PHP-FPM log files during the request."
+    fi
+    return 1
+}
+
+repair_all_services() (
+    # A panel update can remove the directory the installer was launched from.
+    if ! pwd -P >/dev/null 2>&1; then
+        cd -P / 2>/dev/null || return 1
+    fi
     echo ""
     echo -e "${C_CYAN:-}== Frosty Repair: Starting All Services ==${C_RESET:-}"
     echo ""
 
-    load_module "pm2.sh"
+    load_module "pm2.sh" || return 1
     if [[ ! -d /run/systemd/system ]]; then
         _frosty_pm2_resurrect
     fi
@@ -235,14 +291,14 @@ repair_all_services() {
     fi
 
     # Cloudflare Tunnel
-    local cf_marker="${HOME}/.frosty_cloudflare_configured"
+    local cf_marker="${HOME}/.frosty_cloudflare_configured" cf_failed=0
     if [[ -f "$cf_marker" ]]; then
         local cf_up=0
         if [[ -d /run/systemd/system ]] && systemctl is-active --quiet cloudflared 2>/dev/null; then
             cf_up=1
-        elif command -v pm2 >/dev/null 2>&1 && pm2 describe cloudflared 2>/dev/null | grep -q "online"; then
+        elif _frosty_pm2_status cloudflared >/dev/null 2>&1; then
             cf_up=1
-        elif pgrep -f "cloudflared tunnel run" >/dev/null 2>&1; then
+        elif pgrep -f "cloudflared.*tunnel.*run" >/dev/null 2>&1; then
             cf_up=1
         fi
 
@@ -250,20 +306,26 @@ repair_all_services() {
             _frosty_ok "Cloudflare tunnel already running"
         else
             echo "    Starting Cloudflare tunnel..."
-            local cf_token
-            cf_token="$(cat "$cf_marker")"
             if [[ -d /run/systemd/system ]]; then
                 systemctl restart cloudflared >/dev/null 2>&1
                 sleep 3
-                systemctl is-active --quiet cloudflared && _frosty_ok "Cloudflare tunnel started" || _frosty_fail "Cloudflare tunnel failed to start"
-            else
-                if _frosty_ensure_pm2 >/dev/null 2>&1; then
-                    _frosty_pm2_start "cloudflared" "${HOME}" "cloudflared" "tunnel" "run" "--token" "$cf_token" >/dev/null 2>&1
-                    sleep 2
-                    pm2 describe cloudflared 2>/dev/null | grep -q "online" && _frosty_ok "Cloudflare tunnel started (pm2)" || _frosty_fail "Cloudflare tunnel failed to start: pm2 logs cloudflared"
+                if systemctl is-active --quiet cloudflared; then
+                    _frosty_ok "Cloudflare tunnel started"
                 else
-                    _frosty_warn "pm2 unavailable — cannot persistently restart Cloudflare tunnel"
+                    _frosty_fail "Cloudflare tunnel failed to start — check journalctl -u cloudflared"
+                    cf_failed=1
                 fi
+            elif _frosty_ensure_pm2; then
+                local cf_token
+                if ! cf_token="$(cat "$cf_marker")" || [[ -z "$cf_token" ]]; then
+                    _frosty_fail "Cloudflare tunnel token is missing from $cf_marker"
+                    cf_failed=1
+                elif ! _frosty_pm2_start "cloudflared" / "cloudflared" "tunnel" "run" "--token" "$cf_token"; then
+                    cf_failed=1
+                fi
+            else
+                _frosty_fail "PM2 setup failed — Cloudflare tunnel is still down"
+                cf_failed=1
             fi
         fi
     fi
@@ -297,14 +359,7 @@ repair_all_services() {
                 printf '%s\n' "$artisan_check" | sed -n '1,10s/^/    /p'
                 return 1
             fi
-            nginx_check="$(_frosty_repair_http_status)" || nginx_check=000
-            case "$nginx_check" in
-                [23][0-9][0-9]) _frosty_ok "Restored $repaired Blueprint router(s) and panel responding (HTTP $nginx_check)" ;;
-                *)
-                    _frosty_fail "Blueprint routers restored and Laravel boots, but the local HTTP check returned $nginx_check"
-                    return 1
-                    ;;
-            esac
+            _frosty_ok "Restored $repaired Blueprint router(s) and Laravel boots"
         elif (( booted )); then
             _frosty_ok "Panel application boots cleanly ($artisan_check)"
         elif echo "$artisan_check" | grep -qE "extensionfs\.php|\.blueprint/extensions/blueprint"; then
@@ -320,9 +375,11 @@ repair_all_services() {
                     _frosty_fail "Core files restored, but the panel still fails to boot — panel left in maintenance mode"
                     echo "$artisan_check" | head -10 | sed 's/^/    /'
                     _frosty_warn "Next step: Themes & Extensions -> Install Blueprint Framework (re-runs the Blueprint installer)"
+                    return 1
                 fi
             else
                 _frosty_fail "Could not restore Blueprint's core files — panel left in maintenance mode"
+                return 1
             fi
         elif echo "$artisan_check" | grep -qiE "php extension|ext-[a-z]+|composer.json requires|your requirements could not be resolved|vendor/autoload"; then
             _frosty_warn "Panel fails to boot — looks like a missing-PHP-extension/composer mismatch, attempting auto-fix"
@@ -342,18 +399,22 @@ repair_all_services() {
                 else
                     _frosty_fail "composer install succeeded but panel still fails to boot — see below, panel left in maintenance mode"
                     echo "$artisan_check" | head -10 | sed 's/^/    /'
+                    return 1
                 fi
             else
                 _frosty_fail "Auto-fix composer install failed — see /tmp/frosty_repair_composer.log, panel left in maintenance mode"
+                return 1
             fi
         else
             _frosty_fail "Panel application fails to boot"
             printf '%s\n' "$artisan_check" | sed -n '1,10s/^/    /p'
             return 1
         fi
+        _frosty_check_panel_http "$panel_dir" || return 1
     fi
+    (( cf_failed == 0 )) || return 1
 
     echo ""
     echo -e "${C_CYAN:-}Repair complete.${C_RESET:-}"
     return 0
-}
+)
