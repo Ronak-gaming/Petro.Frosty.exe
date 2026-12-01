@@ -1,28 +1,42 @@
 #!/usr/bin/env bash
 set -uo pipefail
 
-# Blueprint copies the package router into the extension directory and links it
-# from routes/blueprint/web. Restore just that file or link to preserve the installation.
-_frosty_repair_adminauditlogs_route() (
-    local panel_dir="$1" route router archive temp
-    route="$panel_dir/routes/blueprint/web/adminauditlogs.php"
-    router="$panel_dir/.blueprint/extensions/adminauditlogs/routers/web.php"
-    [[ -f "$route" ]] && return 0
-    [[ ! -e "$route" && ! -L "$router" ]] || return 1
+# Blueprint stores the router in the extension directory and links it from
+# routes/blueprint/<scope>. Prefer the router from the installed version.
+_frosty_repair_blueprint_route() (
+    local panel_dir="$1" scope="$2" id="$3" route router archive temp entry
+    [[ "$scope" =~ ^(web|client|application)$ && "$id" =~ ^[a-zA-Z0-9_-]+$ ]] || return 1
+    route="$panel_dir/routes/blueprint/$scope/$id.php"
+    router="$panel_dir/.blueprint/extensions/$id/routers/$scope.php"
+    [[ ! -e "$route" ]] || return 1
 
     if [[ ! -f "$router" ]]; then
-        archive="${FROSTY_SCRIPT_DIR:-}/lib/thame/Extension/adminauditlogs.blueprint"
+        [[ ! -e "$router" && ! -L "$router" ]] || return 1
+        archive="${FROSTY_SCRIPT_DIR:-/opt/frosty}/lib/thame/Extension/$id.blueprint"
         temp="$(mktemp -d)" || return 1
         trap 'rm -rf -- "$temp"' EXIT
         if [[ ! -f "$archive" ]]; then
-            archive="$temp/adminauditlogs.blueprint"
-            curl -fsSL --max-time 30 "${FROSTY_RAW_BASE}/lib/thame/Extension/adminauditlogs.blueprint" -o "$archive" || return 1
+            archive="$temp/$id.blueprint"
+            curl -fsSL --max-time 30 "${FROSTY_RAW_BASE}/lib/thame/Extension/$id.blueprint" -o "$archive" || return 1
         fi
-        unzip -p "$archive" routes.php >"$temp/web.php" &&
-            [[ -s "$temp/web.php" ]] &&
-            "php${FROSTY_PHP_VERSION:-8.3}" -l "$temp/web.php" >/dev/null &&
+
+        # Read requests.routers.<scope> from Blueprint's package manifest.
+        entry="$(unzip -p "$archive" conf.yml | tr -d '\r' | awk -v scope="$scope" '
+            /^[^[:space:]]/ { requests = ($0 ~ /^requests:[[:space:]]*$/); routers = 0 }
+            requests && /^  [^[:space:]]/ { routers = ($0 ~ /^  routers:[[:space:]]*$/) }
+            routers && $0 ~ ("^    " scope ":[[:space:]]*") {
+                sub(/^[^:]*:[[:space:]]*/, "")
+                sub(/[[:space:]]*$/, "")
+                gsub(/^["\047]|["\047]$/, "")
+                print
+            }
+        ')" || return 1
+        [[ "$entry" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_./-]*\.php$ && "$entry" != *..* ]] || return 1
+        unzip -p "$archive" "$entry" >"$temp/router.php" &&
+            [[ -s "$temp/router.php" ]] &&
+            "php${FROSTY_PHP_VERSION:-8.3}" -l "$temp/router.php" >/dev/null &&
             mkdir -p -- "${router%/*}" &&
-            install -m 0644 -T -- "$temp/web.php" "$router" || return 1
+            install -m 0644 -T -- "$temp/router.php" "$router" || return 1
     fi
 
     [[ -f "$route" ]] && return 0  # The restored router can resolve a dangling link.
@@ -249,31 +263,41 @@ repair_all_services() {
     # Panel health check + auto-heal
     local panel_dir="${FROSTY_PANEL_DIR:-/var/www/pterodactyl}"
     if [[ -f "${panel_dir}/artisan" ]]; then
-        local artisan_check
-        artisan_check="$(cd "$panel_dir" && "php${FROSTY_PHP_VERSION:-8.3}" artisan --version 2>&1)"
-
-        if echo "$artisan_check" | grep -q "^Laravel Framework"; then
-            _frosty_ok "Panel application boots cleanly ($artisan_check)"
-        elif [[ "$artisan_check" == *"$panel_dir/routes/blueprint/web/adminauditlogs.php"* &&
-                "$artisan_check" == *"No such file or directory"* ]]; then
-            _frosty_warn "Admin Audit Logs route is missing — restoring it from Blueprint's installed files or the bundled package"
-            if ! _frosty_repair_adminauditlogs_route "$panel_dir"; then
-                _frosty_fail "Could not restore the Admin Audit Logs route"
+        local artisan_check route_error scope id repaired=0 booted=0
+        local route_pattern='^(web|client|application)/([a-zA-Z0-9_-]+)\.php\): Failed to open stream: No such file or directory'
+        while true; do
+            if artisan_check="$(cd "$panel_dir" && "php${FROSTY_PHP_VERSION:-8.3}" artisan --version 2>&1)"; then
+                booted=1
+                break
+            fi
+            route_error="${artisan_check#*"($panel_dir/routes/blueprint/"}"
+            [[ "$route_error" != "$artisan_check" && "$route_error" =~ $route_pattern ]] || break
+            scope="${BASH_REMATCH[1]}"
+            id="${BASH_REMATCH[2]}"
+            _frosty_warn "Blueprint router $scope/$id.php is missing — restoring it"
+            if ! _frosty_repair_blueprint_route "$panel_dir" "$scope" "$id"; then
+                _frosty_fail "Could not restore Blueprint router $scope/$id.php from the installed files or bundled package"
                 return 1
             fi
-            if ! artisan_check="$(cd "$panel_dir" && "php${FROSTY_PHP_VERSION:-8.3}" artisan --version 2>&1)"; then
-                _frosty_fail "Admin Audit Logs route restored, but the panel still fails to boot"
+            repaired=$((repaired + 1))
+        done
+
+        if (( repaired > 0 )); then
+            if (( ! booted )); then
+                _frosty_fail "Restored $repaired Blueprint router(s), but the panel still fails to boot"
                 printf '%s\n' "$artisan_check" | sed -n '1,10s/^/    /p'
                 return 1
             fi
             nginx_check="$(_frosty_repair_http_status)" || nginx_check=000
             case "$nginx_check" in
-                [23][0-9][0-9]) _frosty_ok "Admin Audit Logs route restored and panel responding (HTTP $nginx_check)" ;;
+                [23][0-9][0-9]) _frosty_ok "Restored $repaired Blueprint router(s) and panel responding (HTTP $nginx_check)" ;;
                 *)
-                    _frosty_fail "Admin Audit Logs route restored and Laravel boots, but the local HTTP check returned $nginx_check"
+                    _frosty_fail "Blueprint routers restored and Laravel boots, but the local HTTP check returned $nginx_check"
                     return 1
                     ;;
             esac
+        elif (( booted )); then
+            _frosty_ok "Panel application boots cleanly ($artisan_check)"
         elif echo "$artisan_check" | grep -qE "extensionfs\.php|\.blueprint/extensions/blueprint"; then
             _frosty_warn "Blueprint's core files are missing (.blueprint/extensions/blueprint) — restoring them"
             load_module "panel_themes.sh"
