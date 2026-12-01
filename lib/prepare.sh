@@ -5,6 +5,16 @@
 
 set -uo pipefail
 
+# Self-healing apt helpers (lib/selfheal.sh). If that file is missing, plain apt is used so nothing breaks.
+declare -F frosty_apt_update >/dev/null 2>&1 || load_module "selfheal.sh" >/dev/null 2>&1 || true
+declare -F frosty_apt_update >/dev/null 2>&1 || frosty_apt_update() {
+    DEBIAN_FRONTEND=noninteractive apt-get update -y >"${1:-/tmp/frosty_apt_update.log}" 2>&1
+}
+declare -F frosty_apt_install >/dev/null 2>&1 || frosty_apt_install() {
+    local log="$1"; shift
+    DEBIAN_FRONTEND=noninteractive apt-get install -y "$@" >"$log" 2>&1
+}
+
 FROSTY_BASE_PACKAGES=(
     curl
     wget
@@ -27,21 +37,9 @@ _frosty_apt_updated=0
 _frosty_apt_update_once() {
     if [[ "$_frosty_apt_updated" -eq 0 ]]; then
         echo "    Updating package index..."
-        if DEBIAN_FRONTEND=noninteractive apt-get update -y >/tmp/frosty_apt_update.log 2>&1; then
+        if frosty_apt_update /tmp/frosty_apt_update.log; then
             _frosty_apt_updated=1
         else
-            # A leftover ondrej PHP PPA for a release it does not support (e.g. Ubuntu 26.04) breaks every
-            # apt update. Remove it (the PHP step re-adds the right repository) and retry once.
-            if grep -q "ppa.launchpadcontent.net/ondrej/php" /tmp/frosty_apt_update.log 2>/dev/null \
-               && grep -q "does not have a Release file" /tmp/frosty_apt_update.log 2>/dev/null; then
-                _frosty_warn "Stale ondrej PHP PPA (no packages for this Ubuntu release) — removing it and retrying"
-                rm -f /etc/apt/sources.list.d/*ondrej*php* 2>/dev/null
-                grep -l "ppa.launchpadcontent.net/ondrej/php" /etc/apt/sources.list.d/* 2>/dev/null | xargs -r rm -f
-                if DEBIAN_FRONTEND=noninteractive apt-get update -y >/tmp/frosty_apt_update.log 2>&1; then
-                    _frosty_apt_updated=1
-                    return 0
-                fi
-            fi
             _frosty_fail "apt-get update failed — see /tmp/frosty_apt_update.log"
             return 1
         fi
@@ -76,18 +74,11 @@ install_dependencies() {
     fi
 
     echo "    Installing: ${to_install[*]}"
-    if DEBIAN_FRONTEND=noninteractive apt-get install -y "${to_install[@]}" >/tmp/frosty_apt_install.log 2>&1; then
+    if frosty_apt_install /tmp/frosty_apt_install.log "${to_install[@]}"; then
         _frosty_ok "Base packages installed successfully"
     else
-        _frosty_warn "First install attempt failed — running dpkg repair and retrying once..."
-        dpkg --configure -a >>/tmp/frosty_apt_install.log 2>&1
-        DEBIAN_FRONTEND=noninteractive apt --fix-broken install -y >>/tmp/frosty_apt_install.log 2>&1
-        if DEBIAN_FRONTEND=noninteractive apt-get install -y "${to_install[@]}" >>/tmp/frosty_apt_install.log 2>&1; then
-            _frosty_ok "Base packages installed successfully (after retry)"
-        else
-            _frosty_fail "Package installation failed after retry — see /tmp/frosty_apt_install.log"
-            return 1
-        fi
+        _frosty_fail "Package installation failed — see /tmp/frosty_apt_install.log"
+        return 1
     fi
 
     local still_missing=()
