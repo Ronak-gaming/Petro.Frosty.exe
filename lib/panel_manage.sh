@@ -166,7 +166,7 @@ panel_installed() {
     [[ -f "${FROSTY_PANEL_DIR}/artisan" ]]
 }
 
-panel_fix_errors() (
+panel_fix_config_editor() (
     local panel_dir="${FROSTY_PANEL_DIR:-/var/www/pterodactyl}"
     local php_bin="php${FROSTY_PHP_VERSION:-8.3}"
     local migration=database/migrations/2024_04_12_160039_create_config_files_table.php
@@ -241,6 +241,13 @@ panel_fix_errors() (
     _frosty_ok "Config Editor migration applied. Reopen the server in the panel."
 )
 
+panel_fix_errors() (
+    local failed=0
+    panel_fix_config_editor || failed=1
+    panel_apply_proxy_fix || failed=1
+    return "$failed"
+)
+
 show_panel_submenu() {
     clear
     print_banner
@@ -252,20 +259,18 @@ show_panel_submenu() {
     echo -e "${C_FROST}${C_BOLD}║${C_RESET}  ${C_PURPLE}[2]${C_RESET} ${C_WHITE}Update Panel${C_RESET}                             ${C_FROST}${C_BOLD}║${C_RESET}"
     echo -e "${C_FROST}${C_BOLD}║${C_RESET}  ${C_RED}[3]${C_RESET} ${C_WHITE}Uninstall Panel${C_RESET}                          ${C_FROST}${C_BOLD}║${C_RESET}"
     echo -e "${C_FROST}${C_BOLD}║${C_RESET}  ${C_CYAN}[4]${C_RESET} ${C_WHITE}Fix Panel Errors${C_RESET}                         ${C_FROST}${C_BOLD}║${C_RESET}"
-    echo -e "${C_FROST}${C_BOLD}║${C_RESET}  ${C_CYAN}[5]${C_RESET} ${C_WHITE}Fix HTTPS / Token Generation${C_RESET}             ${C_FROST}${C_BOLD}║${C_RESET}"
-    echo -e "${C_FROST}${C_BOLD}║${C_RESET}  ${C_BLUE}[6]${C_RESET} ${C_WHITE}Back to Main Menu${C_RESET}                        ${C_FROST}${C_BOLD}║${C_RESET}"
+    echo -e "${C_FROST}${C_BOLD}║${C_RESET}  ${C_BLUE}[5]${C_RESET} ${C_WHITE}Back to Main Menu${C_RESET}                        ${C_FROST}${C_BOLD}║${C_RESET}"
     echo -e "${C_FROST}${C_BOLD}║${C_RESET}                                                ${C_FROST}${C_BOLD}║${C_RESET}"
     echo -e "${C_FROST}${C_BOLD}╚══════════════════════════════════════════════╝${C_RESET}"
     echo ""
-    read -rp "  Select an option [1-6]: " sub_choice
+    read -rp "  Select an option [1-5]: " sub_choice
 
     case "$sub_choice" in
         1) panel_add_user ;;
         2) panel_update ;;
         3) panel_uninstall ;;
         4) panel_fix_errors ;;
-        5) panel_apply_proxy_fix ;;
-        6) return 0 ;;
+        5) return 0 ;;
         *) echo -e "${C_RED}Invalid option.${C_RESET}"; sleep 1 ;;
     esac
 
