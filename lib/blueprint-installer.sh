@@ -62,24 +62,36 @@ box_row() { local t="$1" p=$(( W - $(vlen "$1") - 1 )); (( p<0 )) && p=0; printf
 box_top() { printf '%s╔%s╗%s\n' "$C_F" "$(rep ═ $W)" "$C_0"; }
 box_mid() { printf '%s╠%s╣%s\n' "$C_F" "$(rep ═ $W)" "$C_0"; }
 box_bot() { printf '%s╚%s╝%s\n' "$C_F" "$(rep ═ $W)" "$C_0"; }
-rule()    { printf '%s%s%s\n' "$C_DIM" "$(rep ─ $((W+2)))" "$C_0"; }
+rule()    { printf '%s%s%s\n' "$C_C" "$(rep ─ $((W+2)))" "$C_0"; }
 
 header() {
+  local panel_status blueprint_status
+  [[ -f "$PANEL_DIR/artisan" ]] && panel_status="${C_G}found" || panel_status="${C_R}missing"
+  [[ -n "$BP" ]] && blueprint_status="${C_G}found" || blueprint_status="${C_R}missing"
+
   printf '\e[H\e[J'
+  local C_F="$C_C"
   box_top
-  box_row ""
-  box_row "  ${C_B}\e[38;5;81m❄  ╔╗ ╦  ╦ ╦╔═╗╔═╗╦═╗╦╔╗╔╔╦╗${C_0}"
-  box_row "     ${C_B}${C_C}╠╩╗║  ║ ║║╣ ╠═╝╠╦╝║║║║ ║ ${C_0}"
-  box_row "     ${C_B}\e[38;5;45m╚═╝╩═╝╚═╝╚═╝╩  ╩╚═╩╝╚╝ ╩ ${C_0}"
-  box_row ""
-  box_row "  ${C_W}Themes & Extensions Installer${C_0}  ${C_DIM}· Petro.Frosty.exe${C_0}"
-  box_mid
-  local ps bs
-  [[ -f "$PANEL_DIR/artisan" ]] && ps="${C_G}✔${C_0}" || ps="${C_R}✘ not found${C_0}"
-  [[ -n "$BP" ]] && bs="${C_G}✔ found${C_0}" || bs="${C_R}✘ not installed${C_0}"
-  box_row "  ${C_DIM}Panel${C_0}      ${C_W}${PANEL_DIR}${C_0} ${ps}"
-  box_row "  ${C_DIM}Blueprint${C_0}  ${bs}"
+  box_row " ${C_B}${C_W}❄  Petro.Frosty.exe  ·  Blueprint${C_0}"
+  box_row " ${C_BL}Themes & Extensions Installer${C_0}"
   box_bot
+  printf ' %sUser%s %.14s  %sHost%s %.20s  %sTime%s %(%H:%M)T\n' \
+    "$C_C" "$C_0" "${USER:-$EUID}" "$C_C" "$C_0" "${HOSTNAME:-unknown}" "$C_C" "$C_0" -1
+  printf ' %sPanel%s %b%s  %sBlueprint%s %b%s\n' \
+    "$C_C" "$C_0" "$panel_status" "$C_0" "$C_C" "$C_0" "$blueprint_status" "$C_0"
+}
+
+picker_cell() {
+  local index="$1" name="$2" selected="$3" focused="$4" width="$5"
+  local dot="${C_R}○" style="" pointer=" "
+  (( selected )) && dot="${C_G}●"
+  if (( focused )); then
+    style="$C_SEL"
+    pointer="❯"
+  fi
+  printf '%s%s%s %s%3d %s%-*.*s %s%s %s' \
+    "$style" "$C_W" "$pointer" "$C_G" "$((index + 1))" "$C_W" \
+    "$((width - 9))" "$((width - 9))" "$name" "$dot" "$style" "$C_0"
 }
 
 KEY=""
@@ -187,29 +199,40 @@ pick_menu() {
   local title="$1" folder="$2" arrname="$3"
   local -n arr="$arrname"
   local n=${#arr[@]} cur=0 top=0 win i s cnt msg="" input tok a b yn
+  local cols cell_width columns rows W focused_name
   local -a sel=() picked=()
   for ((i=0; i<n; i++)); do sel[i]=0; done
-  win=$(( $(tput lines 2>/dev/null || echo 24) - 11 )); (( win<5 )) && win=5; (( win>n )) && win=$n
-
   while true; do
-    (( cur < top )) && top=$cur
-    (( cur >= top+win )) && top=$(( cur-win+1 ))
+    cols="$(tput cols 2>/dev/null || echo 80)"
+    rows="$(tput lines 2>/dev/null || echo 24)"
+    (( cols < 20 )) && cols=20
+    W=$(( cols > 78 ? 76 : cols - 2 ))
+    columns=1
+    (( W >= 66 )) && columns=2
+    cell_width=$(( (W + 2) / columns ))
+    win=$(( (rows > 15 ? rows - 14 : 1) * columns ))
+    top=$(( top / columns * columns ))
+    (( cur < top )) && top=$(( cur / columns * columns ))
+    (( cur >= top+win )) && top=$(( (cur / columns + 1) * columns - win ))
     cnt=0; for s in "${sel[@]}"; do cnt=$(( cnt + s )); done
-    printf '\e[?25l\e[H\e[J'
-    printf '%s%s ❄  %s%s   %sSelected %s%d%s/%d%s\n' "$C_B" "$C_F" "$title" "$C_0" "$C_DIM" "$C_Y" "$cnt" "$C_DIM" "$n" "$C_0"
+
+    printf '\e[?25l'
+    header
     rule
-    (( top > 0 )) && printf '  %s▲ more%s\n' "$C_DIM" "$C_0" || echo
-    for ((i=top; i<top+win; i++)); do
-      local box mark name="${arr[i]#*|}"
-      (( sel[i] )) && box="${C_G}[✔]${C_0}" || box="${C_DIM}[ ]${C_0}"
-      if (( i == cur )); then
-        printf '%s%s  ❯ %s %s%3d)  %s\e[K%s\n' "$C_SEL" "$C_W" "$box" "$C_SEL$C_W" $((i+1)) "$name" "$C_0"
-      else
-        printf '    %s %s%3d)%s  %s\n' "$box" "$C_DIM" $((i+1)) "$C_0" "$name"
+    printf ' %s%s%s%s  %s%d/%d selected%s\n' "$C_B" "$C_W" "$title" "$C_0" "$C_DIM" "$cnt" "$n" "$C_0"
+    (( top > 0 )) && printf ' %s▲ more%s\n' "$C_DIM" "$C_0" || printf '\n'
+    for ((i=top; i<n && i<top+win; i++)); do
+      picker_cell "$i" "${arr[i]#*|}" "${sel[i]}" "$(( i == cur ))" "$cell_width"
+      if (( (i - top + 1) % columns == 0 || i == n - 1 )); then
+        printf '\n'
       fi
     done
-    (( top+win < n )) && printf '  %s▼ more%s\n' "$C_DIM" "$C_0" || echo
+    (( top+win < n )) && printf ' %s▼ more%s\n' "$C_DIM" "$C_0" || printf '\n'
     rule
+    focused_name="${arr[cur]#*|}"
+    if (( ${#focused_name} > cell_width - 9 )); then
+      printf '  %s❯ %s%s\n' "$C_W" "$focused_name" "$C_0"
+    fi
     printf '  %s↑↓%s move  %sSpace%s select  %sA%s all  %sN%s none  %sT%s type numbers\n' "$C_C" "$C_DIM" "$C_C" "$C_DIM" "$C_C" "$C_DIM" "$C_C" "$C_DIM" "$C_C" "$C_DIM"
     printf '  %sEnter%s install  %sB%s back\n' "$C_C" "$C_DIM" "$C_C" "$C_DIM"
     printf '%s' "$C_0"
