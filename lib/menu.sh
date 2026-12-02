@@ -287,17 +287,15 @@ show_pterodactyl_menu() {
     _frosty_menu_row "$C_CYAN"   "❯ [1]" "Panel"
     _frosty_menu_row "$C_PURPLE" "❯ [2]" "Wings"
     _frosty_menu_row "$C_ICE"    "❯ [3]" "Themes & Extensions"
-    _frosty_menu_row "$C_GREEN"  "❯ [4]" "Fix Panel Errors"
-    _frosty_menu_row "$C_BLUE"   "❯ [5]" "Back to Main Menu"
+    _frosty_menu_row "$C_BLUE"   "❯ [4]" "Back to Main Menu"
     _frosty_box_bottom
     echo ""
-    read -erp "  ❄ Select an option [1-5]: " pty_choice
+    read -erp "  ❄ Select an option [1-4]: " pty_choice
     case "$pty_choice" in
         1) run_panel_flow ;;
         2) run_wings_flow ;;
         3) load_module "panel_themes.sh"; run_themes_flow ;;
-        4) load_module "panel_manage.sh" && panel_fix_errors ;;
-        5) return 0 ;;
+        4) return 0 ;;
         *) echo -e "${C_RED}Invalid option.${C_RESET}"; sleep 1 ;;
     esac
 }
