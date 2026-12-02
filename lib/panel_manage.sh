@@ -166,6 +166,81 @@ panel_installed() {
     [[ -f "${FROSTY_PANEL_DIR}/artisan" ]]
 }
 
+panel_fix_errors() (
+    local panel_dir="${FROSTY_PANEL_DIR:-/var/www/pterodactyl}"
+    local php_bin="php${FROSTY_PHP_VERSION:-8.3}"
+    local migration=database/migrations/2024_04_12_160039_create_config_files_table.php
+    local status backup dump_bin
+
+    if [[ ! -f "$panel_dir/artisan" ]]; then
+        _frosty_fail "Panel not found at $panel_dir"
+        return 1
+    fi
+    cd "$panel_dir" || return 1
+    if [[ ! -f "$migration" ]]; then
+        _frosty_ok "Config Editor migration is absent. No database changes needed."
+        return 0
+    fi
+
+    if ! status="$(runuser -u www-data -- "$php_bin" artisan migrate:status --no-ansi --path="$migration" 2>&1)"; then
+        _frosty_fail "Could not check the Config Editor migration"
+        printf '%s\n' "$status"
+        return 1
+    fi
+    if [[ "$status" =~ create_config_files_table[[:blank:].]+\[[0-9]+\][[:blank:]]+Ran ]]; then
+        _frosty_ok "Config Editor migration already applied"
+        return 0
+    fi
+    if [[ ! "$status" =~ create_config_files_table[[:blank:].]+Pending ]]; then
+        _frosty_fail "Could not verify that the Config Editor migration is pending"
+        printf '%s\n' "$status"
+        return 1
+    fi
+
+    # Use Laravel's resolved configuration, including any cached settings.
+    # The local socket backup below is for Frosty's default local database.
+    if ! runuser -u www-data -- "$php_bin" -r '
+        require "vendor/autoload.php";
+        $app = require "bootstrap/app.php";
+        $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+        $db = $app->make("db")->connection()->getConfig();
+        exit(in_array($db["driver"] ?? null, ["mysql", "mariadb"], true)
+            && ($db["database"] ?? null) === "panel"
+            && in_array($db["host"] ?? null, ["127.0.0.1", "localhost"], true)
+            && (string) ($db["port"] ?? 3306) === "3306"
+            && empty($db["unix_socket"]) && empty($db["url"])
+            && empty($db["read"]) && empty($db["write"]) ? 0 : 1);
+    '; then
+        _frosty_fail "Could not verify the default local panel database for backup. Migration skipped."
+        return 1
+    fi
+
+    dump_bin="$(command -v mariadb-dump || command -v mysqldump)" || {
+        _frosty_fail "Database backup tool unavailable. Migration skipped."
+        return 1
+    }
+    umask 077
+    backup="$(mktemp /var/tmp/panel-before-config-files.XXXXXXXX.sql)" || return 1
+    if ! "$dump_bin" --user=root --protocol=socket --single-transaction panel >"$backup" || [[ ! -s "$backup" ]]; then
+        rm -f -- "$backup"
+        _frosty_fail "Database backup failed. Migration skipped."
+        return 1
+    fi
+    _frosty_ok "Database backup saved to $backup"
+
+    if ! runuser -u www-data -- "$php_bin" artisan migrate --force --path="$migration"; then
+        _frosty_fail "Config Editor migration failed. Backup: $backup"
+        return 1
+    fi
+    if ! status="$(runuser -u www-data -- "$php_bin" artisan migrate:status --no-ansi --path="$migration" 2>&1)" ||
+        [[ ! "$status" =~ create_config_files_table[[:blank:].]+\[[0-9]+\][[:blank:]]+Ran ]]; then
+        _frosty_fail "Could not verify the Config Editor migration. Backup: $backup"
+        printf '%s\n' "$status"
+        return 1
+    fi
+    _frosty_ok "Config Editor migration applied. Reopen the server in the panel."
+)
+
 show_panel_submenu() {
     clear
     print_banner
