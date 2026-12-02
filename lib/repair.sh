@@ -12,12 +12,12 @@ _frosty_repair_blueprint_route() (
 
     if [[ ! -f "$router" ]]; then
         [[ ! -e "$router" && ! -L "$router" ]] || return 1
-        archive="${FROSTY_SCRIPT_DIR:-/opt/frosty}/lib/thame/Extension/$id.blueprint"
+        archive="${FROSTY_SCRIPT_DIR:-/opt/frosty}/lib/Theme-Blueprint,Extensions/Extensions/$id.blueprint"
         temp="$(mktemp -d)" || return 1
         trap 'rm -rf -- "$temp"' EXIT
         if [[ ! -f "$archive" ]]; then
             archive="$temp/$id.blueprint"
-            curl -fsSL --max-time 30 "${FROSTY_RAW_BASE}/lib/thame/Extension/$id.blueprint" -o "$archive" || return 1
+            curl -fsSL --max-time 30 "${FROSTY_RAW_BASE}/lib/Theme-Blueprint,Extensions/Extensions/$id.blueprint" -o "$archive" || return 1
         fi
 
         # Read requests.routers.<scope> from Blueprint's package manifest.

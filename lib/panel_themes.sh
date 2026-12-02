@@ -412,7 +412,13 @@ show_purchased_menu() {
     show_purchased_menu
 }
 
-# Hub: Blueprint framework + Themes (lib/freethemes.sh) + Extensions (lib/freeextensions.sh) + purchased addons
+_frosty_open_blueprint_picker() (
+    local PANEL_DIR
+    PANEL_DIR="$(_frosty_panel_dir)"
+    load_module "blueprint-installer.sh" && run_blueprint_installer "$1"
+)
+
+# Hub: Blueprint framework, shared package installer, and purchased addons.
 show_themes_submenu() {
     clear
     print_banner
@@ -437,8 +443,8 @@ show_themes_submenu() {
     case "$hub_choice" in
         1) install_blueprint ;;
         2) uninstall_blueprint ;;
-        3) load_module "freethemes.sh" && run_free_themes_flow; show_themes_submenu; return 0 ;;
-        4) load_module "freeextensions.sh" && run_free_extensions_flow; show_themes_submenu; return 0 ;;
+        3) _frosty_open_blueprint_picker themes; show_themes_submenu; return 0 ;;
+        4) _frosty_open_blueprint_picker extensions; show_themes_submenu; return 0 ;;
         5) show_purchased_menu; show_themes_submenu; return 0 ;;
         6) return 0 ;;
         *) echo -e "${C_RED}Invalid option.${C_RESET}"; sleep 1 ;;

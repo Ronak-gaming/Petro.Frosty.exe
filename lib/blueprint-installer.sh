@@ -7,7 +7,7 @@ set -uo pipefail
 export LC_ALL=C.UTF-8 2>/dev/null || true
 
 PANEL_DIR="${PANEL_DIR:-/var/www/pterodactyl}"
-RAW="https://raw.githubusercontent.com/Ronak-gaming/Petro.Frosty.exe/main/lib/Theme-Blueprint%2CExtensions"
+RAW="${FROSTY_RAW_BASE:-https://raw.githubusercontent.com/Ronak-gaming/Petro.Frosty.exe/main}/lib/Theme-Blueprint%2CExtensions"
 W=62
 
 # ── Frosty palette ──────────────────────────────────────────────
@@ -54,18 +54,6 @@ EXTENSIONS=(
 "urldownloader|URL Downloader" "vanillatweaks|VanillaTweaks" "versionchanger|Minecraft Version Changer"
 "vminfo|VMInfo Live Analytics" "votifiertester|Votifier Tester"
 )
-
-# ── Safety checks ───────────────────────────────────────────────
-[[ $EUID -eq 0 ]] || { echo "${C_R}✘${C_0} Run as root: sudo bash $0"; exit 1; }
-[[ -t 0 && -t 1 ]] || { echo "${C_R}✘${C_0} Run this in a real terminal."; exit 1; }
-for t in curl unzip; do
-  command -v "$t" >/dev/null 2>&1 || { echo "${C_R}✘${C_0} Missing '$t' — apt install -y $t"; exit 1; }
-done
-trap 'printf "\e[?25h"; stty echo 2>/dev/null' EXIT
-trap 'exit 130' INT TERM
-
-BP="$(command -v blueprint || true)"
-[[ -z "$BP" && -x /usr/local/bin/blueprint ]] && BP=/usr/local/bin/blueprint
 
 # ── UI helpers ──────────────────────────────────────────────────
 rep() { local s="" i; for ((i=0; i<$2; i++)); do s+="$1"; done; printf '%s' "$s"; }
@@ -129,6 +117,9 @@ install_one() {
   conf="$(unzip -p "$tmp" conf.yml 2>/dev/null || unzip -p "$tmp" ./conf.yml 2>/dev/null || true)"
   id="$(grep -m1 -E '^[[:space:]]+identifier:' <<<"$conf" | tr -d '\r' | sed "s/.*identifier:[[:space:]]*//; s/[\"']//g")"
   [[ -n "$id" ]] || id="$stem"
+  if [[ ! "$id" =~ ^[a-zA-Z0-9_-]+$ ]]; then
+    echo "Invalid Blueprint package identifier" >>"$log"; rm -f "$tmp"; return 1
+  fi
   cp -f "$tmp" "$PANEL_DIR/$id.blueprint"
   chown www-data:www-data "$PANEL_DIR/$id.blueprint" 2>/dev/null
   ( cd "$PANEL_DIR" && set +o pipefail && yes y 2>/dev/null | "$BP" -install "$id" ) >>"$log" 2>&1
@@ -300,4 +291,25 @@ main_menu() {
   printf '\e[?25h\e[H\e[J%s❄  Bye.%s\n' "$C_F" "$C_0"
 }
 
-main_menu
+run_blueprint_installer() (
+  [[ $EUID -eq 0 ]] || { echo "${C_R}✘${C_0} Run as root: sudo bash $0"; exit 1; }
+  [[ -t 0 && -t 1 ]] || { echo "${C_R}✘${C_0} Run this in a real terminal."; exit 1; }
+  for t in curl unzip; do
+    command -v "$t" >/dev/null 2>&1 || { echo "${C_R}✘${C_0} Missing '$t' — apt install -y $t"; exit 1; }
+  done
+  trap 'printf "\e[?25h"; stty echo 2>/dev/null' EXIT
+  trap 'exit 130' INT TERM
+
+  BP="$(command -v blueprint || true)"
+  [[ -z "$BP" && -x /usr/local/bin/blueprint ]] && BP=/usr/local/bin/blueprint
+  case "${1:-menu}" in
+    themes) pick_menu "Blueprint Themes" "Blueprint" THEMES ;;
+    extensions) pick_menu "Extensions" "Extensions" EXTENSIONS ;;
+    menu) main_menu ;;
+    *) printf 'Usage: bash %s [themes|extensions]\n' "${BASH_SOURCE[0]}" >&2; return 2 ;;
+  esac
+)
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  run_blueprint_installer "$@"
+fi
