@@ -22,7 +22,7 @@ THEMES=(
 "bluetables|BlueTables" "catppuccindactyl|Catppuccindactyl" "crimsonabyss|Crimson Abyss"
 "darkenate|Darkenate" "emeraldabyss|Emerald Abyss" "euphoriatheme|Euphoria Theme"
 "kaelixprime|Kaelix Prime Theme" "lememtheme|lemem theme" "m3dactyl|M3Dactyl"
-"nightadmin|Night" "recolor|Recolor" "refreshtheme|Refresh Theme"
+"nebula|Nebula" "nightadmin|Night" "recolor|Recolor" "refreshtheme|Refresh Theme"
 "slate|Slate" "slice|Navy Seals Theme - Slice.wtf" "ultradarkadmin|UltraDark Admin"
 "xlpaneltheme|Xlpanel theme"
 )
@@ -185,14 +185,19 @@ install_blueprint_package() (
 # Install logs are retained for both Blueprint output and verification failures.
 install_one() (
   local folder="$1" stem="$2" archive id kind=extension log="/tmp/bpi_$2.log"
-  if [[ "$stem" == nebula ]]; then
-    echo "Install Nebula from your purchased archive in Purchased addons." >&2
-    return 1
-  fi
-  archive="$(mktemp /tmp/bpi_XXXXXX)" || return 1
-  trap 'rm -f -- "$archive"' EXIT
   : >"$log" || return 1
   {
+    if [[ "$stem" == nebula ]]; then
+      archive="${FROSTY_NEBULA_ARCHIVE:-${FROSTY_PRIVATE_DIR:-/opt/frosty-private}/nebula.blueprint}"
+      if [[ ! -f "$archive" ]]; then
+        echo "Nebula archive missing. Place your copy at $archive."
+        exit 1
+      fi
+      install_blueprint_package "$PANEL_DIR" "$BP" "$archive" nebula "$log" theme
+      exit $?
+    fi
+    archive="$(mktemp /tmp/bpi_XXXXXX)" || exit 1
+    trap 'rm -f -- "$archive"' EXIT
     curl -fsSL --retry 2 -o "$archive" "$RAW/$folder/$stem.blueprint" || exit 1
     id="$(unzip -p "$archive" conf.yml 2>/dev/null || unzip -p "$archive" ./conf.yml 2>/dev/null)" || exit 1
     id="$(tr -d "\042\047" <<<"$id" | sed -nE 's/^[[:blank:]]+identifier:[[:blank:]]*([a-zA-Z0-9_.-]+)[[:space:]]*$/\1/p')"

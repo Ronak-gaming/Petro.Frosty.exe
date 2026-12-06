@@ -293,169 +293,13 @@ blueprint_core_repair() {
     return 0
 }
 
-_frosty_bp_ready() {
-    local panel_dir; panel_dir="$(_frosty_panel_dir)"
-    if [[ ! -f "${panel_dir}/artisan" ]]; then
-        _frosty_fail "Panel not found at ${panel_dir} — install the Panel first"
-        return 1
-    fi
-    if ! blueprint_installed; then
-        _frosty_warn "Blueprint is required for this and is not installed."
-        read -rp "  Install Blueprint now? [Y/n]: " bp_ans
-        [[ "${bp_ans:-Y}" =~ ^[Yy] ]] || return 1
-        install_blueprint || return 1
-    fi
-    return 0
-}
-
-# Installs a local .blueprint file. $1 = path, $2 = identifier (must equal the file's identifier).
-_frosty_bp_install_file() (
-    local src="$1" id="$2" panel_dir bp_bin log
-    panel_dir="$(_frosty_panel_dir)"
-    bp_bin="$(_frosty_blueprint_cmd)" || return 1
-    [[ "$id" =~ ^[a-zA-Z0-9_-]+$ ]] || return 1
-    log="/tmp/frosty_bp_${id}.log"
-    load_module "blueprint-installer.sh" || return 1
-    : >"$log" || return 1
-    if ! install_blueprint_package "$panel_dir" "$bp_bin" "$src" "$id" "$log" >>"$log" 2>&1; then
-        _frosty_fail "Blueprint could not verify installation of '$id' — see $log"
-        tail -n 8 "$log" | sed 's/^/      /'
-        return 1
-    fi
-    _frosty_ok "'$id' registered and installed (log: $log)"
-)
-
-# $1 = display name, $2 = direct .blueprint URL, $3 = identifier
-_frosty_bp_install_release() {
-    local name="$1" url="$2" id="$3" tmp
-    echo ""
-    echo -e "${C_CYAN:-}== Installing ${name} ==${C_RESET:-}"
-    _frosty_bp_ready || return 1
-    tmp="$(mktemp /tmp/frosty_bp_dl_XXXXXX)"
-    echo "    Downloading ${name}..."
-    if ! timeout 180 curl -fL --retry 2 -o "$tmp" "$url" >"/tmp/frosty_bp_${id}_download.log" 2>&1; then
-        rm -f "$tmp"
-        _frosty_fail "Download failed — see /tmp/frosty_bp_${id}_download.log"
-        return 1
-    fi
-    _frosty_bp_install_file "$tmp" "$id"
-    local rc=$?
-    rm -f "$tmp"
-    return $rc
-}
-
-# ── Paid products: the .blueprint file comes from YOUR purchase and is never bundled in the (public) installer ──
-FROSTY_PRIVATE_DIR="${FROSTY_PRIVATE_DIR:-/opt/frosty-private}"
-
-# Password prompt for the purchased items. Only a salted SHA-256 hash is stored (never the password).
-# NOTE: this is a convenience gate — a bash script is readable by whoever has it, so it does not protect files
-# that are hosted publicly. Keep purchased files private (private repo/host + FROSTY_PRIVATE_TOKEN).
-# Change the password:  printf '%s' "frosty-private-v1NEWPASSWORD" | sha256sum   and set FROSTY_PRIVATE_PASS_HASH.
-FROSTY_PRIVATE_SALT="frosty-private-v1"
-FROSTY_PRIVATE_PASS_HASH="${FROSTY_PRIVATE_PASS_HASH:-95ade4d6f086de930f4c9dcd9de4a527f50aba22117998ca3ba9f261f2c032d1}"
-
-_frosty_private_auth() {
-    local pass hash tries=0
-    if [[ -n "${FROSTY_PRIVATE_PASSWORD:-}" ]]; then
-        hash="$(printf '%s' "${FROSTY_PRIVATE_SALT}${FROSTY_PRIVATE_PASSWORD}" | sha256sum | cut -d' ' -f1)"
-        [[ "$hash" == "$FROSTY_PRIVATE_PASS_HASH" ]] && return 0
-        _frosty_fail "FROSTY_PRIVATE_PASSWORD is wrong"; return 1
-    fi
-    while (( tries < 3 )); do
-        read -rsp "  Password for purchased addons: " pass; echo ""
-        hash="$(printf '%s' "${FROSTY_PRIVATE_SALT}${pass}" | sha256sum | cut -d' ' -f1)"
-        if [[ "$hash" == "$FROSTY_PRIVATE_PASS_HASH" ]]; then return 0; fi
-        tries=$(( tries + 1 ))
-        _frosty_fail "Wrong password (${tries}/3)"
-    done
-    return 1
-}
-
-_frosty_find_purchased() {   # $1 = file name -> prints the first match
-    local file="$1" d
-    for d in "$FROSTY_PRIVATE_DIR" /root /opt/frosty/private "$PWD" "$(_frosty_panel_dir)/.frosty-private"; do
-        [[ -f "${d}/${file}" ]] && { echo "${d}/${file}"; return 0; }
-    done
-    return 1
-}
-
-# $1 = display name, $2 = identifier, $3 = file name
-install_purchased_extension() {
-    local display="$1" id="$2" file="$3" found tmp=""
-    echo ""
-    echo -e "${C_CYAN:-}== Installing ${display} (purchased) ==${C_RESET:-}"
-    _frosty_private_auth || { echo "Access denied."; return 1; }
-    _frosty_bp_ready || return 1
-
-    if found="$(_frosty_find_purchased "$file")"; then
-        _frosty_ok "Found your file: ${found}"
-    elif [[ -n "${FROSTY_PRIVATE_BASE_URL:-}" ]] && tmp="$(mktemp /tmp/frosty_bp_dl_XXXXXX)" \
-         && timeout 180 curl -fL --retry 2 ${FROSTY_PRIVATE_TOKEN:+-H "Authorization: token ${FROSTY_PRIVATE_TOKEN}"} \
-              -o "$tmp" "${FROSTY_PRIVATE_BASE_URL%/}/${file}" >"/tmp/frosty_bp_${id}_download.log" 2>&1; then
-        found="$tmp"
-        _frosty_ok "Downloaded ${file} from your private location"
-    else
-        [[ -n "$tmp" ]] && { rm -f "$tmp"; tmp=""; }
-        _frosty_warn "${display} is a paid product — its .blueprint file is not part of this installer."
-        echo "    Put the file you purchased at: ${FROSTY_PRIVATE_DIR}/${file}"
-        echo "    (or enter a path / private https link now)."
-        local src
-        read -rp "  Path or https URL for ${file} [Enter = cancel]: " src
-        src="${src//[[:space:]]/}"; src="${src/#\~/$HOME}"
-        [[ -z "$src" ]] && { echo "Cancelled."; return 1; }
-        if [[ "$src" =~ ^https:// ]]; then
-            tmp="$(mktemp /tmp/frosty_bp_dl_XXXXXX)"
-            if ! timeout 180 curl -fL --retry 2 -o "$tmp" "$src" >"/tmp/frosty_bp_${id}_download.log" 2>&1; then
-                rm -f "$tmp"; _frosty_fail "Download failed — see /tmp/frosty_bp_${id}_download.log"; return 1
-            fi
-            found="$tmp"
-        else
-            found="$src"
-        fi
-    fi
-    _frosty_bp_install_file "$found" "$id"
-    local rc=$?
-    [[ -n "$tmp" ]] && rm -f "$tmp"
-    return $rc
-}
-
-install_nebula_theme()       { install_purchased_extension "Nebula (theme)" "nebula" "nebula.blueprint"; }
-install_modpack_installer()  { install_purchased_extension "Saga Minecraft Modpack Installer" "sagaminecraftmodpackinstaller" "sagaminecraftmodpackinstaller.blueprint"; }
-install_subdomain_manager()  { install_purchased_extension "Subdomain Manager" "subdomainmanager" "subdomainmanager.blueprint"; }
-
-show_purchased_menu() {
-    clear
-    print_banner
-    echo -e "${C_FROST}${C_BOLD}╔════════════════════════════════════════════════╗${C_RESET}"
-    echo -e "${C_FROST}${C_BOLD}║${C_RESET}$(_frosty_center "${C_ICE}${C_BOLD}P U R C H A S E D   A D D O N S${C_RESET}" 48)${C_FROST}${C_BOLD}║${C_RESET}"
-    echo -e "${C_FROST}${C_BOLD}╠════════════════════════════════════════════════╣${C_RESET}"
-    _frosty_menu_row "$C_GREEN" "[1]" "Nebula (theme)"
-    _frosty_menu_row "$C_GREEN" "[2]" "Modpack Installer (Saga)"
-    _frosty_menu_row "$C_GREEN" "[3]" "Subdomain Manager"
-    _frosty_menu_row "$C_BLUE"  "[4]" "Back"
-    echo -e "${C_FROST}${C_BOLD}╚════════════════════════════════════════════════╝${C_RESET}"
-    echo "  (password required — files come from your own purchase)"
-    echo ""
-    read -rp "  Select an option [1-4]: " pur_choice
-    case "$pur_choice" in
-        1) install_nebula_theme ;;
-        2) install_modpack_installer ;;
-        3) install_subdomain_manager ;;
-        4) return 0 ;;
-        *) echo -e "${C_RED}Invalid option.${C_RESET}"; sleep 1 ;;
-    esac
-    echo ""
-    read -rp "  Press Enter to continue..." _
-    show_purchased_menu
-}
-
 _frosty_open_blueprint_picker() (
     local PANEL_DIR
     PANEL_DIR="$(_frosty_panel_dir)"
     load_module "blueprint-installer.sh" && run_blueprint_installer "$1"
 )
 
-# Hub: Blueprint framework, shared package installer, and purchased addons.
+# Hub: Blueprint framework, shared themes and extensions picker.
 show_themes_submenu() {
     clear
     print_banner
@@ -471,19 +315,17 @@ show_themes_submenu() {
     _frosty_menu_row "$C_RED"    "[2]" "Uninstall Blueprint Framework"
     _frosty_menu_row "$C_PURPLE" "[3]" "Themes >"
     _frosty_menu_row "$C_GREEN"  "[4]" "Extensions >"
-    _frosty_menu_row "$C_YELLOW" "[5]" "Purchased addons >  (password)"
-    _frosty_menu_row "$C_BLUE"   "[6]" "Back"
+    _frosty_menu_row "$C_BLUE"   "[5]" "Back"
     echo -e "${C_FROST}${C_BOLD}╚════════════════════════════════════════════════╝${C_RESET}"
     echo ""
-    read -rp "  Select an option [1-6]: " hub_choice
+    read -rp "  Select an option [1-5]: " hub_choice
 
     case "$hub_choice" in
         1) install_blueprint ;;
         2) uninstall_blueprint ;;
         3) _frosty_open_blueprint_picker themes; show_themes_submenu; return 0 ;;
         4) _frosty_open_blueprint_picker extensions; show_themes_submenu; return 0 ;;
-        5) show_purchased_menu; show_themes_submenu; return 0 ;;
-        6) return 0 ;;
+        5) return 0 ;;
         *) echo -e "${C_RED}Invalid option.${C_RESET}"; sleep 1 ;;
     esac
 
