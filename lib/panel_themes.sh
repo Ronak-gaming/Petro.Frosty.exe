@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 set -uo pipefail
 
-FROSTY_BLUEPRINT_RC="${FROSTY_PANEL_DIR:-/var/www/pterodactyl}/.blueprintrc"
 FROSTY_BLUEPRINT_BIN="/usr/local/bin/blueprint"
 
 FROSTY_PRIVATE_DIR="${FROSTY_PRIVATE_DIR:-/opt/frosty-private}"
@@ -24,10 +23,49 @@ _frosty_blueprint_cmd() {
 }
 
 blueprint_installed() {
-    [[ -n "$(_frosty_blueprint_cmd)" ]]
+    local framework="${FROSTY_PANEL_DIR:-/var/www/pterodactyl}"
+    [[ -s "$framework/scripts/libraries/parse_yaml.sh" &&
+       -s "$framework/.blueprint/assets/Emblem/emblem.jpg" &&
+       -f "$framework/.blueprint/extensions/blueprint/private/db/installed_extensions" &&
+       -n "$(_frosty_blueprint_cmd)" ]]
 }
 
-install_blueprint() {
+# Repair the official emblem on an installed framework with a matching release.
+_frosty_restore_blueprint_emblem() (
+    local panel="$1" version work zip
+    version="$(sed -nE 's/^VERSION="([a-zA-Z0-9_.-]+)".*$/\1/p' "$panel/blueprint.sh")"
+    if [[ ! "$version" =~ ^(beta|alpha)-[a-zA-Z0-9.-]+$ ]]; then
+        _frosty_fail "Could not identify the installed Blueprint release for emblem repair"
+        return 1
+    fi
+    work="$(mktemp -d)" || return 1
+    trap 'rm -rf -- "$work"' EXIT
+    zip="${FROSTY_BLUEPRINT_ZIP:-$work/release.zip}"
+    if [[ -z "${FROSTY_BLUEPRINT_ZIP:-}" ]]; then
+        curl -fLSs --max-time 120 -o "$zip" \
+            "https://github.com/BlueprintFramework/framework/releases/download/$version/release.zip" || return 1
+    fi
+    local release_version
+    release_version="$(unzip -p "$zip" blueprint.sh |
+        sed -nE 's/^VERSION="([a-zA-Z0-9_.-]+)".*$/\1/p')" || return 1
+    if [[ "$release_version" != "$version" ]]; then
+        _frosty_fail "The Blueprint archive does not match the installed release"
+        return 1
+    fi
+    unzip -p "$zip" blueprint/assets/Emblem/emblem.jpg >"$work/emblem.jpg" &&
+        [[ -s "$work/emblem.jpg" ]] || return 1
+
+    local destination
+    for destination in .blueprint/assets/Emblem/emblem.jpg .blueprint/extensions/blueprint/assets/logo.jpg; do
+        destination="$panel/$destination"
+        [[ -s "$destination" ]] && continue
+        mkdir -p -- "${destination%/*}" &&
+            install -m 0644 -o www-data -g www-data -- "$work/emblem.jpg" "$destination" || return 1
+    done
+    _frosty_ok "Restored the official Blueprint emblem for $version"
+)
+
+install_blueprint() (
     echo ""
     echo -e "${C_CYAN:-}== Installing Blueprint Framework ==${C_RESET:-}"
 
@@ -37,9 +75,16 @@ install_blueprint() {
     fi
 
     local panel_dir="${FROSTY_PANEL_DIR:-/var/www/pterodactyl}"
-    if [[ ! -d "$panel_dir" ]]; then
+    if [[ ! -f "$panel_dir/artisan" ]]; then
         _frosty_fail "Panel directory not found at ${panel_dir} — install the Panel first"
         return 1
+    fi
+
+    if [[ -f "$panel_dir/.blueprint/extensions/blueprint/private/db/installed_extensions" &&
+          -s "$panel_dir/blueprint.sh" && -s "$panel_dir/scripts/libraries/parse_yaml.sh" &&
+          ! -s "$panel_dir/.blueprint/assets/Emblem/emblem.jpg" ]]; then
+        _frosty_restore_blueprint_emblem "$panel_dir"
+        return $?
     fi
 
     echo "    Installing Node.js 22 (required by Blueprint)..."
@@ -67,72 +112,89 @@ install_blueprint() {
     fi
     _frosty_ok "Yarn: $(yarn -v)"
 
+    local work release
+    work="$(mktemp -d)" || return 1
+    trap 'rm -rf -- "$work"' EXIT
+    release="$work/release.zip"
+    # A local Blueprint release.zip wins over the download: lets you pin the exact version (e.g. the one your
+    # purchased theme was tested with) and works offline. Looked up as blueprint-release.zip / release.zip.
+    local local_zip="" d
+    for d in "${FROSTY_BLUEPRINT_ZIP:-}" "${FROSTY_PRIVATE_DIR:-/opt/frosty-private}/blueprint-release.zip" \
+             "${FROSTY_PRIVATE_DIR:-/opt/frosty-private}/release.zip" /root/blueprint-release.zip; do
+        [[ -n "$d" && -f "$d" ]] && unzip -Z1 "$d" 2>/dev/null | grep -Fx "blueprint.sh" >/dev/null && { local_zip="$d"; break; }
+    done
+    if [[ -n "$local_zip" ]]; then
+        echo "    Using your local Blueprint release: ${local_zip}"
+        cp -f "$local_zip" "$release"
+    else
+        echo "    Downloading Blueprint (latest official release)..."
+        local latest_url="https://github.com/BlueprintFramework/framework/releases/latest/download/release.zip"
+        if ! timeout 120 curl -fL -o "$release" "$latest_url" >/tmp/frosty_blueprint_download.log 2>&1; then
+            _frosty_fail "Blueprint download failed (HTTP error or timeout) — see /tmp/frosty_blueprint_download.log"
+            return 1
+        fi
+    fi
+
+    if ! unzip -t "$release" >/tmp/frosty_blueprint_verify.log 2>&1; then
+        _frosty_fail "Downloaded file isn't a valid zip — see /tmp/frosty_blueprint_verify.log"
+        file "$release" 2>/dev/null | sed 's/^/    /'
+        return 1
+    fi
+
+    local extracted="$work/files" backup rc_file="$panel_dir/.blueprintrc"
+    unzip -q "$release" -d "$extracted" > /tmp/frosty_blueprint_extract.log 2>&1 || {
+        _frosty_fail "Blueprint extraction failed — see /tmp/frosty_blueprint_extract.log"
+        return 1
+    }
+    if [[ ! -s "$extracted/blueprint.sh" || ! -s "$extracted/scripts/libraries/parse_yaml.sh" ||
+          ! -s "$extracted/blueprint/assets/Emblem/emblem.jpg" ]]; then
+        _frosty_fail "Blueprint archive is missing framework files or the official emblem"
+        return 1
+    fi
+    if [[ -f /.dockerenv ]] && grep -Fq 'FOLDER="/app"' "$extracted/blueprint.sh" &&
+        [[ ! /app -ef "$panel_dir" ]]; then
+        if [[ -e /app || -L /app ]] || ! ln -sT -- "$(realpath "$panel_dir")" /app; then
+            _frosty_fail "Blueprint requires /app to point to $panel_dir. Existing /app was preserved."
+            return 1
+        fi
+    fi
+
+    backup="$(mktemp /var/tmp/frosty-blueprint-before.XXXXXXXX.tar.gz)" || return 1
+    if ! tar -czf "$backup" --exclude=./vendor --exclude=./node_modules --exclude=./storage \
+        -C "$panel_dir" .; then
+        _frosty_fail "Panel file backup failed. Framework setup stopped."
+        return 1
+    fi
+    _frosty_ok "Panel file backup: $backup"
+
     echo "    Installing panel JS dependencies (this can take a few minutes)..."
-    ( cd "$panel_dir" && timeout 600 yarn install >/tmp/frosty_blueprint_yarndeps.log 2>&1 )
+    ( cd "$panel_dir" && timeout 600 yarn install --frozen-lockfile >/tmp/frosty_blueprint_yarndeps.log 2>&1 )
     if [[ $? -ne 0 ]]; then
         _frosty_fail "yarn install failed — see /tmp/frosty_blueprint_yarndeps.log"
         return 1
     fi
     _frosty_ok "Panel JS dependencies installed"
 
-    rm -f "${panel_dir}/release.zip"
-    # A local Blueprint release.zip wins over the download: lets you pin the exact version (e.g. the one your
-    # purchased theme was tested with) and works offline. Looked up as blueprint-release.zip / release.zip.
-    local local_zip="" d
-    for d in "${FROSTY_BLUEPRINT_ZIP:-}" "${FROSTY_PRIVATE_DIR:-/opt/frosty-private}/blueprint-release.zip" \
-             "${FROSTY_PRIVATE_DIR:-/opt/frosty-private}/release.zip" /root/blueprint-release.zip; do
-        [[ -n "$d" && -f "$d" ]] && unzip -l "$d" 2>/dev/null | grep -q " blueprint.sh$" && { local_zip="$d"; break; }
-    done
-    if [[ -n "$local_zip" ]]; then
-        echo "    Using your local Blueprint release: ${local_zip}"
-        cp -f "$local_zip" "${panel_dir}/release.zip"
-    else
-        echo "    Downloading Blueprint (latest official release)..."
-        local latest_url="https://github.com/BlueprintFramework/framework/releases/latest/download/release.zip"
-        if ! timeout 120 curl -fL -o "${panel_dir}/release.zip" "$latest_url" >/tmp/frosty_blueprint_download.log 2>&1; then
-            _frosty_fail "Blueprint download failed (HTTP error or timeout) — see /tmp/frosty_blueprint_download.log"
-            return 1
-        fi
+    # Merge the archive's Blueprint tree directly into the hidden directory.
+    # A visible blueprint/ directory can get nested by Blueprint's own mv.
+    mkdir -p "$panel_dir/.blueprint" &&
+        cp -an -- "$extracted/blueprint/." "$panel_dir/.blueprint/" &&
+        mv -- "$extracted/blueprint" "$work/framework-assets" &&
+        cp -a -- "$extracted/." "$panel_dir/" || return 1
+    if [[ ! -f "$rc_file" ]]; then
+        printf '%s\n' 'WEBUSER="www-data";' 'OWNERSHIP="www-data:www-data";' 'USERSHELL="/bin/bash";' > "$rc_file" || return 1
     fi
 
-    if ! unzip -t "${panel_dir}/release.zip" >/tmp/frosty_blueprint_verify.log 2>&1; then
-        _frosty_fail "Downloaded file isn't a valid zip — see /tmp/frosty_blueprint_verify.log"
-        file "${panel_dir}/release.zip" 2>/dev/null | sed 's/^/    /'
+    echo "    Running Blueprint's own installer..."
+    if ! (cd "$panel_dir" && bash blueprint.sh >/tmp/frosty_blueprint_setup.log 2>&1) ||
+        ! grep -Fq 'Blueprint has completed its installation process.' /tmp/frosty_blueprint_setup.log ||
+        grep -Eqi 'cannot stat .*emblem|command not found|compiled with [1-9][0-9]* errors?|Command failed with exit code|(^|[[:space:]])ERROR in[[:space:]]' /tmp/frosty_blueprint_setup.log ||
+        ! blueprint_installed; then
+        _frosty_fail "Blueprint setup could not be verified — see /tmp/frosty_blueprint_setup.log"
         return 1
     fi
-
-    echo "    Extracting Blueprint into the panel..."
-    ( cd "$panel_dir" && unzip -o release.zip >/tmp/frosty_blueprint_extract.log 2>&1 )
-    rm -f "${panel_dir}/release.zip"
-
-    cat > "$FROSTY_BLUEPRINT_RC" << BPRC
-WEBUSER="www-data";
-OWNERSHIP="www-data:www-data";
-USERSHELL="/bin/bash";
-BPRC
-
-    chown -R www-data:www-data "$panel_dir"
-
-    if [[ -f "${panel_dir}/blueprint.sh" ]]; then
-        chmod +x "${panel_dir}/blueprint.sh"
-        echo "    Running Blueprint's own installer..."
-        ( cd "$panel_dir" && bash blueprint.sh >/tmp/frosty_blueprint_setup.log 2>&1 )
-    else
-        _frosty_fail "blueprint.sh not found after extraction"
-        ls -la "$panel_dir" | head -20 | sed 's/^/    /'
-    fi
-
-    hash -r
-    local bp_bin
-    bp_bin="$(_frosty_blueprint_cmd)"
-    if [[ -n "$bp_bin" ]]; then
-        _frosty_ok "Blueprint installed: $("$bp_bin" -v 2>/dev/null || echo 'version unknown')"
-        return 0
-    else
-        _frosty_fail "Blueprint install did not complete — check /tmp/frosty_blueprint_setup.log"
-        return 1
-    fi
-}
+    _frosty_ok "Blueprint framework files and installer completion verified"
+)
 
 # Fully removes Blueprint: its CLI, its data directory, its config file,
 # and — critically — the hooks it wrote into AppServiceProvider.php,
@@ -192,7 +254,7 @@ blueprint_core_repair() {
     work="$(mktemp -d /tmp/frosty_bpfix_XXXXXX)"
     for d in "${FROSTY_BLUEPRINT_ZIP:-}" "${FROSTY_PRIVATE_DIR:-/opt/frosty-private}/blueprint-release.zip" \
              "${FROSTY_PRIVATE_DIR:-/opt/frosty-private}/release.zip" /root/blueprint-release.zip; do
-        [[ -n "$d" && -f "$d" ]] && unzip -l "$d" 2>/dev/null | grep -q " blueprint.sh$" && { zip="$d"; break; }
+        [[ -n "$d" && -f "$d" ]] && unzip -Z1 "$d" 2>/dev/null | grep -Fx "blueprint.sh" >/dev/null && { zip="$d"; break; }
     done
     if [[ -z "$zip" ]]; then
         zip="${work}/release.zip"
@@ -247,46 +309,21 @@ _frosty_bp_ready() {
 }
 
 # Installs a local .blueprint file. $1 = path, $2 = identifier (must equal the file's identifier).
-_frosty_bp_install_file() {
-    local src="$1" id="$2" panel_dir bp_bin log rc
+_frosty_bp_install_file() (
+    local src="$1" id="$2" panel_dir bp_bin log
     panel_dir="$(_frosty_panel_dir)"
-    bp_bin="$(_frosty_blueprint_cmd)"
+    bp_bin="$(_frosty_blueprint_cmd)" || return 1
+    [[ "$id" =~ ^[a-zA-Z0-9_-]+$ ]] || return 1
     log="/tmp/frosty_bp_${id}.log"
-
-    [[ -f "$src" ]] || { _frosty_fail "File not found: $src"; return 1; }
-    if ! [[ "$id" =~ ^[A-Za-z0-9_-]+$ ]]; then _frosty_fail "Invalid extension identifier: '$id'"; return 1; fi
-    if ! unzip -tq "$src" >/dev/null 2>&1; then
-        _frosty_fail "Not a valid .blueprint file (it must be a zip archive)"
-        return 1
-    fi
-
-    # Show what is being installed and warn when it was built for another Blueprint version.
-    local conf pkg_name pkg_ver pkg_target cur_ver
-    conf="$(unzip -p "$src" conf.yml 2>/dev/null | tr -d '\r')"
-    pkg_name="$(grep -m1 -E '^[[:space:]]+name:' <<< "$conf" | sed 's/.*name:[[:space:]]*//; s/"//g')"
-    pkg_ver="$(grep -m1 -E '^[[:space:]]+version:' <<< "$conf" | sed 's/.*version:[[:space:]]*//; s/"//g')"
-    pkg_target="$(grep -m1 -E '^[[:space:]]+target:' <<< "$conf" | sed 's/.*target:[[:space:]]*//; s/"//g')"
-    cur_ver="$("$bp_bin" -v 2>/dev/null | grep -oE '(beta|alpha)-[0-9]{4}-[0-9]{2}|[0-9]+\.[0-9]+(\.[0-9]+)?' | head -1)"
-    [[ -n "$pkg_name" ]] && echo "    Package: ${pkg_name} ${pkg_ver}  (built for Blueprint ${pkg_target:-?}; installed: ${cur_ver:-?})"
-    if [[ -n "$pkg_target" && -n "$cur_ver" && "$pkg_target" != "$cur_ver" ]]; then
-        _frosty_warn "This package targets Blueprint '${pkg_target}' but '${cur_ver}' is installed — it may not work (ask the author for a matching build)."
-    fi
-
-    cp -f "$src" "${panel_dir}/${id}.blueprint"
-    chown www-data:www-data "${panel_dir}/${id}.blueprint" 2>/dev/null
-    echo "    Running: blueprint -install ${id}"
-    ( cd "$panel_dir" && set +o pipefail; yes y 2>/dev/null | "$bp_bin" -install "$id" ) >"$log" 2>&1
-    rc=$?
-    rm -f "${panel_dir}/${id}.blueprint"
-
-    if [[ $rc -ne 0 ]]; then
-        _frosty_fail "Blueprint could not install '${id}' — see ${log}"
+    load_module "blueprint-installer.sh" || return 1
+    : >"$log" || return 1
+    if ! install_blueprint_package "$panel_dir" "$bp_bin" "$src" "$id" "$log" >>"$log" 2>&1; then
+        _frosty_fail "Blueprint could not verify installation of '$id' — see $log"
         tail -n 8 "$log" | sed 's/^/      /'
         return 1
     fi
-    _frosty_ok "'${id}' installed (log: ${log})"
-    return 0
-}
+    _frosty_ok "'$id' registered and installed (log: $log)"
+)
 
 # $1 = display name, $2 = direct .blueprint URL, $3 = identifier
 _frosty_bp_install_release() {

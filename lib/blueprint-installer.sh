@@ -22,7 +22,7 @@ THEMES=(
 "bluetables|BlueTables" "catppuccindactyl|Catppuccindactyl" "crimsonabyss|Crimson Abyss"
 "darkenate|Darkenate" "emeraldabyss|Emerald Abyss" "euphoriatheme|Euphoria Theme"
 "kaelixprime|Kaelix Prime Theme" "lememtheme|lemem theme" "m3dactyl|M3Dactyl"
-"nebula|Nebula" "nightadmin|Night" "recolor|Recolor" "refreshtheme|Refresh Theme"
+"nightadmin|Night" "recolor|Recolor" "refreshtheme|Refresh Theme"
 "slate|Slate" "slice|Navy Seals Theme - Slice.wtf" "ultradarkadmin|UltraDark Admin"
 "xlpaneltheme|Xlpanel theme"
 )
@@ -114,41 +114,92 @@ readkey() {
   esac
 }
 
-# ── Install engine (silent; the UI shows progress) ──────────────
-# install_one <folder> <stem>   -> rc 0 ok. Details go to /tmp/bpi_<stem>.log
-install_one() {
-  local folder="$1" stem="$2" tmp conf id log="/tmp/bpi_$2.log"
-  : >"$log"
-  tmp="$(mktemp /tmp/bpi_XXXXXX)"
-  if ! curl -fsSL --retry 2 -o "$tmp" "$RAW/$folder/$stem.blueprint" 2>>"$log"; then
-    echo "Download failed: $stem.blueprint" >>"$log"; rm -f "$tmp"; return 1
+# Blueprint's Docker shortcut can target /app even when the CLI starts elsewhere.
+blueprint_panel_ready() {
+  local panel="$1"
+  [[ -f "$panel/artisan" && -f "$panel/blueprint.sh" &&
+     -s "$panel/scripts/libraries/parse_yaml.sh" &&
+     -s "$panel/.blueprint/assets/Emblem/emblem.jpg" &&
+     -f "$panel/.blueprint/extensions/blueprint/private/db/installed_extensions" ]] || {
+    echo "Blueprint framework files are incomplete in $panel." >&2
+    return 1
+  }
+  if [[ -f /.dockerenv ]] && grep -Fq 'FOLDER="/app"' "$panel/blueprint.sh" &&
+      [[ ! /app -ef "$panel" ]]; then
+    echo "Blueprint uses /app in Docker, but /app does not point to $panel." >&2
+    return 1
   fi
-  if ! unzip -tq "$tmp" >/dev/null 2>&1; then
-    echo "Bad .blueprint file (not a valid zip)" >>"$log"; rm -f "$tmp"; return 1
-  fi
-  conf="$(unzip -p "$tmp" conf.yml 2>/dev/null || unzip -p "$tmp" ./conf.yml 2>/dev/null || true)"
-  id="$(grep -m1 -E '^[[:space:]]+identifier:' <<<"$conf" | tr -d '\r' | sed "s/.*identifier:[[:space:]]*//; s/[\"']//g")"
-  [[ -n "$id" ]] || id="$stem"
-  if [[ ! "$id" =~ ^[a-zA-Z0-9_-]+$ ]]; then
-    echo "Invalid Blueprint package identifier" >>"$log"; rm -f "$tmp"; return 1
-  fi
-  cp -f "$tmp" "$PANEL_DIR/$id.blueprint"
-  chown www-data:www-data "$PANEL_DIR/$id.blueprint" 2>/dev/null
-  ( cd "$PANEL_DIR" && set +o pipefail && yes y 2>/dev/null | "$BP" -install "$id" ) >>"$log" 2>&1
-  local rc=$?
-  rm -f "$PANEL_DIR/$id.blueprint" "$tmp"
-  grep -qiE "SUCCESS:.*installed" "$log" && rc=0
-  return $rc
 }
 
-# Blueprint can leave the panel in maintenance mode (HTTP 503). Always bring it back.
-panel_fix() {
-  local v php_bin="php"
-  for v in 8.4 8.3 8.2 8.1; do command -v "php$v" >/dev/null 2>&1 && { php_bin="php$v"; break; }; done
-  rm -f "$PANEL_DIR/storage/framework/down"
-  ( cd "$PANEL_DIR" && "$php_bin" artisan up && "$php_bin" artisan optimize:clear ) >/dev/null 2>&1
-  chown -R www-data:www-data "$PANEL_DIR" 2>/dev/null
-}
+# Use the same checked install for public packages and user-provided archives.
+install_blueprint_package() (
+  local panel="$1" cli="$2" archive="$3" id="$4" log="$5"
+  local manifest archive_id target version staged registry plain
+  [[ "$id" =~ ^[a-zA-Z0-9_-]+$ && -n "$cli" ]] || return 1
+  blueprint_panel_ready "$panel" || return 1
+
+  unzip -tq "$archive" || return 1
+  manifest="$(unzip -p "$archive" conf.yml 2>/dev/null ||
+    unzip -p "$archive" ./conf.yml 2>/dev/null)" || return 1
+  archive_id="$(tr -d "\042\047" <<<"$manifest" | sed -nE 's/^[[:blank:]]+identifier:[[:blank:]]*([a-zA-Z0-9_.-]+)[[:space:]]*$/\1/p')"
+  [[ "$archive_id" == "$id" ]] || { echo "Package identifier does not match $id."; return 1; }
+
+  target="$(tr -d "\042\047" <<<"$manifest" | sed -nE 's/^[[:blank:]]+target:[[:blank:]]*([a-zA-Z0-9_.-]+)[[:space:]]*$/\1/p')"
+  version="$(tr -d '\042\047' <"$panel/blueprint.sh" | sed -nE 's/^VERSION=([a-zA-Z0-9_.-]+).*$/\1/p')"
+  if [[ -n "$target" && -n "$version" && "$target" != "$version" ]]; then
+    echo "Package targets Blueprint $target. Installed script declares $version."
+  fi
+
+  if [[ "${6:-}" == theme || "$id" == nebula ]]; then
+    local backup
+    backup="$(mktemp /var/tmp/frosty-theme-before.XXXXXXXX.tar.gz)" || return 1
+    if ! tar -czf "$backup" --exclude=./vendor --exclude=./node_modules --exclude=./storage \
+        -C "$panel" .; then
+      echo "Theme backup failed. Install stopped."
+      return 1
+    fi
+    echo "Panel file backup: $backup"
+  fi
+
+  # Exclusive staging preserves archives already present in the panel directory.
+  staged="$panel/$id.blueprint"
+  if ! (set -o noclobber; : > "$staged"); then
+    echo "Package file already exists: $staged."
+    return 1
+  fi
+  trap 'rm -f -- "$staged"' EXIT
+  cp -- "$archive" "$staged" || return 1
+
+  # Ignore yes receiving SIGPIPE. Preserve Blueprint's exit status.
+  ( cd "$panel" && set +o pipefail && yes y | "$cli" -install "$id" ) >>"$log" 2>&1 || return 1
+  registry="$panel/.blueprint/extensions/blueprint/private/db/installed_extensions"
+  plain="$(sed $'s/\e\\[[0-9;]*[[:alpha:]]//g' "$log")"
+  if ! grep -Fq "|$id," "$registry" ||
+      ! grep -Fqi "$id has been installed." <<<"$plain" ||
+      grep -Eqi 'fatal:|command not found|compiled with [1-9][0-9]* errors?|Command failed with exit code|(^|[[:space:]])ERROR in[[:space:]]' <<<"$plain"; then
+    echo "Blueprint install or frontend build could not be verified for $id."
+    return 1
+  fi
+)
+
+# Install logs are retained for both Blueprint output and verification failures.
+install_one() (
+  local folder="$1" stem="$2" archive id kind=extension log="/tmp/bpi_$2.log"
+  if [[ "$stem" == nebula ]]; then
+    echo "Install Nebula from your purchased archive in Purchased addons." >&2
+    return 1
+  fi
+  archive="$(mktemp /tmp/bpi_XXXXXX)" || return 1
+  trap 'rm -f -- "$archive"' EXIT
+  : >"$log" || return 1
+  {
+    curl -fsSL --retry 2 -o "$archive" "$RAW/$folder/$stem.blueprint" || exit 1
+    id="$(unzip -p "$archive" conf.yml 2>/dev/null || unzip -p "$archive" ./conf.yml 2>/dev/null)" || exit 1
+    id="$(tr -d "\042\047" <<<"$id" | sed -nE 's/^[[:blank:]]+identifier:[[:blank:]]*([a-zA-Z0-9_.-]+)[[:space:]]*$/\1/p')"
+    [[ "$folder" == Blueprint ]] && kind=theme
+    install_blueprint_package "$PANEL_DIR" "$BP" "$archive" "$id" "$log" "$kind"
+  } >>"$log" 2>&1
+)
 
 bar() { # bar <done> <total>
   local d=$1 t=$2 w=24 f; f=$(( d * w / t ))
@@ -178,9 +229,6 @@ run_batch() {
     else failc=$((failc+1)); fails+=("$name|/tmp/bpi_$stem.log"); printf '  %s✘%s %s  %s(see /tmp/bpi_%s.log)%s\n' "$C_R" "$C_0" "$name" "$C_DIM" "$stem" "$C_0"; fi
   done
   printf '\r\e[K  %s %d/%d\n' "$(bar $total $total)" "$total" "$total"
-  printf '  %s⚙  Restoring panel (maintenance off, cache clear)...%s' "$C_DIM" "$C_0"
-  panel_fix
-  printf '\r\e[K'
   echo
   box_top
   box_row "  ${C_B}${C_G}✔ ${okc} installed${C_0}    ${C_B}${C_R}✘ ${failc} failed${C_0}    ${C_DIM}$((SECONDS-start))s${C_0}"
@@ -268,8 +316,11 @@ pick_menu() {
         if (( ${#picked[@]} == 0 )); then msg="Nothing selected — press Space on an item first."; continue; fi
         if [[ -z "$BP" ]]; then msg="Blueprint is not installed. Install Blueprint first."; continue; fi
         if [[ ! -f "$PANEL_DIR/artisan" ]]; then msg="Panel not found at $PANEL_DIR"; continue; fi
+        if [[ "$folder" == Blueprint ]] && (( ${#picked[@]} > 1 )); then
+          msg="Select one theme per install. Themes can overwrite each other."
+          continue
+        fi
         printf '\n\n  %sInstall %d item(s)?%s' "$C_W" "${#picked[@]}" "$C_0"
-        [[ "$folder" == "Blueprint" && ${#picked[@]} -gt 1 ]] && printf '\n  %s! Several themes overwrite each other. Last one stays active.%s' "$C_Y" "$C_0"
         printf '  %s[Y/n]%s ' "$C_DIM" "$C_0"
         readkey; yn="$KEY"
         if [[ "$yn" == "ENTER" || "$yn" == "Y" ]]; then
