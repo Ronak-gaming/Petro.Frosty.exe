@@ -42,6 +42,13 @@ esac
 FROSTY_RAW_BASE="https://raw.githubusercontent.com/Ronak-gaming/Petro.Frosty.exe/main"
 FROSTY_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-.}")" 2>/dev/null && pwd || pwd)"
 
+# A streamed installer has no matching local checkout. Use the upstream
+# modules for this run so an old /opt/frosty copy cannot shadow menu updates.
+FROSTY_STREAMED=0
+case "${BASH_SOURCE[0]:-}" in
+    ""|/dev/fd/*|/dev/stdin|/proc/*/fd/*) FROSTY_STREAMED=1 ;;
+esac
+
 # ---- Colors ----
 C_CYAN='\e[38;5;51m'
 C_ICE='\e[38;5;159m'
@@ -84,11 +91,11 @@ _frosty_verify_module() {
 
 load_module() {
     local name="$1"
-    if [[ -f "${FROSTY_SCRIPT_DIR}/lib/${name}" ]]; then
+    if [[ "$FROSTY_STREAMED" == 0 && -f "${FROSTY_SCRIPT_DIR}/lib/${name}" ]]; then
         source "${FROSTY_SCRIPT_DIR}/lib/${name}"
-    elif [[ -f "/opt/frosty/lib/${name}" ]]; then
+    elif [[ "$FROSTY_STREAMED" == 0 && -f "/opt/frosty/lib/${name}" ]]; then
         source "/opt/frosty/lib/${name}"
-    elif [[ -f "./lib/${name}" ]]; then
+    elif [[ "$FROSTY_STREAMED" == 0 && -f "./lib/${name}" ]]; then
         source "./lib/${name}"
     else
         local tmp_mod
