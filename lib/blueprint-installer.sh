@@ -73,7 +73,7 @@ header() {
   local C_F="$C_C"
   box_top
   box_row " ${C_B}${C_W}❄  Petro.Frosty.exe  ·  Blueprint${C_0}"
-  box_row " ${C_BL}Themes & Extensions Installer${C_0}"
+  box_row " ${C_BL}Themes & Extensions Installer  v1.5 (full live log)${C_0}"
   box_bot
   printf ' %sUser%s %.14s  %sHost%s %.20s  %sTime%s %(%H:%M)T\n' \
     "$C_C" "$C_0" "${USER:-$EUID}" "$C_C" "$C_0" "${HOSTNAME:-unknown}" "$C_C" "$C_0" -1
