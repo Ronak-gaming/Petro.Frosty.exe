@@ -21,7 +21,7 @@ THEMES=(
 "BetterAdmin|BetterAdmin" "abysspurple|Abyss Purple" "amberabyss|Amber Abyss"
 "bluetables|BlueTables" "catppuccindactyl|Catppuccindactyl" "crimsonabyss|Crimson Abyss"
 "darkenate|Darkenate" "emeraldabyss|Emerald Abyss" "euphoriatheme|Euphoria Theme"
-"kaelixprime|Kaelix Prime Theme" "lememtheme|lemem theme" "m3dactyl|M3Dactyl"
+"kaelixprime|Kaelix Prime Theme" "lememtheme|lemem theme" "m3dactyl|M3Dactyl|mthreedactyl"
 "nebula|Nebula" "nightadmin|Night" "recolor|Recolor" "refreshtheme|Refresh Theme"
 "slate|Slate" "slice|Navy Seals Theme - Slice.wtf" "ultradarkadmin|UltraDark Admin"
 "xlpaneltheme|Xlpanel theme"
@@ -32,14 +32,14 @@ EXTENSIONS=(
 "customcss|Custom CSS" "customserversort|Custom Server Sort"
 "databaseimportexport|Database Import and Export" "eggchanger|Egg Changer"
 "huxregister|HuxPlay.eu - Register" "laravellogs|Laravel Logs" "loader|Loader"
-"lyrdyannounce|Announce" "mclogs|MC Logs" "mcp|MC Plugins (mcp)"
+"lyrdyannounce|Announce" "mclogs|MC Logs" "mcp|MC Plugins (mcp)|mcplugins"
 "mcplayer|Minecraft Player Manager v2.2" "mcplugins|MC Plugins" "mctools|McTools"
 "minecraftmodmanager|Minecraft Mod Manager" "minecraftplayermanager|Minecraft Player Manager"
 "minecraftpluginmanager|Minecraft Plugin Manager" "modrinthbrowser|Modrinth Browser"
 "monacoeditor|Monaco Editor" "motdmaker|MOTD Maker"
 "mysqlautobackup|Pterodactyl MySQL Backup Manager" "node|Node Usage Status"
 "nopagination|No Pagination" "paneladdressoverride|PanelAddressOverride"
-"playerlisting|Player Listing" "pstatistics|Practicetown Cloud Statistics"
+"playerlisting|Player Listing" "pstatistics|Practicetown Cloud Statistics|practicetown"
 "pterodactylcpuburst|CPU Burst" "pterodactylpanelban|PanelBan" "pterodactylramburst|RAM Burst"
 "pteromonaco|PteroMonaco" "pullfiles|Pull Files" "redirect|Redirect"
 "resourcealerts|Resource Alerts" "resourcemanager|Resource Manager"
@@ -50,7 +50,7 @@ EXTENSIONS=(
 "simplefavicons|Simple Favicons" "simplefooters|Simple Footers" "snowflakes|Snowflakes"
 "sociallogin|SocialLogin" "startupchanger|StartupChanger" "stats|Admin Overview"
 "stellar|Stellar v3.3" "subdomainmanager|SubdomainManager" "subdomains|SubDomains"
-"tawkto|TawkTo Live Chat" "translations|Translations" "trashbin|Trash Bin"
+"tawkto|TawkTo Live Chat" "translations|Translations" "trashbin|Trash Bin|sagatrashbin"
 "urldownloader|URL Downloader" "vanillatweaks|VanillaTweaks" "versionchanger|Minecraft Version Changer"
 "vminfo|VMInfo Live Analytics" "votifiertester|Votifier Tester"
 )
@@ -73,7 +73,7 @@ header() {
   local C_F="$C_C"
   box_top
   box_row " ${C_B}${C_W}❄  Petro.Frosty.exe  ·  Blueprint${C_0}"
-  box_row " ${C_BL}Themes & Extensions Installer  v1.7${C_0}"
+  box_row " ${C_BL}Themes & Extensions Installer  v1.8${C_0}"
   box_bot
   printf ' %sUser%s %.14s  %sHost%s %.20s  %sTime%s %(%H:%M)T\n' \
     "$C_C" "$C_0" "${USER:-$EUID}" "$C_C" "$C_0" "${HOSTNAME:-unknown}" "$C_C" "$C_0" -1
@@ -81,17 +81,28 @@ header() {
     "$C_C" "$C_0" "$panel_status" "$C_0" "$C_C" "$C_0" "$blueprint_status" "$C_0"
 }
 
+# Entry format: "file-stem|Display Name[|blueprint-id]"  (id defaults to file-stem)
+ent_stem() { printf '%s' "${1%%|*}"; }
+ent_name() { local r="${1#*|}"; printf '%s' "${r%%|*}"; }
+ent_id()   { local r="${1#*|}"; if [[ "$r" == *"|"* ]]; then printf '%s' "${r#*|}"; else printf '%s' "${1%%|*}"; fi; }
+
+# Installed = id present in Blueprint's registry. REG is reloaded on every redraw.
+REG=""
+load_reg() { REG="$(cat "$PANEL_DIR/.blueprint/extensions/blueprint/private/db/installed_extensions" 2>/dev/null || true)"; }
+is_inst()  { [[ "$REG" == *"|$(ent_id "$1"),"* ]]; }
+
 picker_cell() {
-  local index="$1" name="$2" selected="$3" focused="$4" width="$5"
-  local dot="${C_R}○" style="" pointer=" "
-  (( selected )) && dot="${C_G}●"
+  local index="$1" name="$2" selected="$3" focused="$4" width="$5" inst="$6"
+  local box="${C_DIM}[ ]" dot="${C_DIM}○" style="" pointer=" "
+  (( selected )) && box="${C_Y}[x]"
+  (( inst )) && dot="${C_G}●"
   if (( focused )); then
     style="$C_SEL"
     pointer="❯"
   fi
-  printf '%s%s%s %s%3d %s%-*.*s %s%s %s' \
-    "$style" "$C_W" "$pointer" "$C_G" "$((index + 1))" "$C_W" \
-    "$((width - 9))" "$((width - 9))" "$name" "$dot" "$style" "$C_0"
+  printf '%s%s%s %s%3d %s %s %s%-*.*s %s' \
+    "$style" "$C_W" "$pointer" "$C_G" "$((index + 1))" "$box" "$dot" "$C_W" \
+    "$((width - 13))" "$((width - 13))" "$name" "$C_0"
 }
 
 KEY=""
@@ -157,6 +168,74 @@ clean_stale() {
   return 0
 }
 
+# Safety snapshot of the files an extension can touch. Kept: newest 8.
+SNAP=""
+snapshot_panel() {
+  local panel="$1" id="$2" p
+  local -a paths=()
+  for p in routes app resources/views resources/scripts config database/migrations .blueprint/extensions/blueprint/private/db; do
+    [[ -e "$panel/$p" ]] && paths+=("$p")
+  done
+  SNAP="/var/tmp/frosty-snap-$id-$(date +%Y%m%d-%H%M%S).tar.gz"
+  if ! tar -czf "$SNAP" -C "$panel" "${paths[@]}" 2>/dev/null; then
+    rm -f -- "$SNAP"; SNAP=""; return 1
+  fi
+  echo "Safety snapshot: $SNAP"
+  ls -t /var/tmp/frosty-snap-*.tar.gz 2>/dev/null | tail -n +9 | xargs -r rm -f
+  return 0
+}
+
+# A bad route file takes the whole panel down (HTTP 500). Check it, restore routes if broken.
+panel_syntax_ok() {
+  local panel="$1" snap="$2" f bad=0
+  command -v php >/dev/null 2>&1 || return 0
+  for f in "$panel"/routes/*.php; do
+    [[ -f "$f" ]] || continue
+    if ! php -l "$f" >/dev/null 2>&1; then echo "PHP syntax error in $f"; bad=1; fi
+  done
+  (( bad )) || return 0
+  if [[ -n "$snap" && -f "$snap" ]] && tar -xzf "$snap" -C "$panel" routes 2>/dev/null; then
+    echo "Routes restored from snapshot. Panel kept alive. Run: blueprint -rerun-install"
+  else
+    echo "Could not restore routes. Snapshot: ${snap:-none}"
+  fi
+  ( cd "$panel" && php artisan optimize:clear >/dev/null 2>&1 )
+  return 1
+}
+
+# Safe remove: lock cleanup, snapshot, timeout, registry verify, syntax check.
+remove_blueprint_package() (
+  local panel="$1" cli="$2" id="$3" log="$4" registry rc plain
+  [[ "$id" =~ ^[a-zA-Z0-9_-]+$ && -n "$cli" ]] || return 1
+  blueprint_panel_ready "$panel" || return 1
+  registry="$panel/.blueprint/extensions/blueprint/private/db/installed_extensions"
+  grep -Fq "|$id," "$registry" || { echo "$id is not installed."; return 1; }
+  clean_stale "$panel" "$id"
+  snapshot_panel "$panel" "$id" || { echo "Snapshot failed. Remove stopped."; return 1; }
+
+  ( cd "$panel" && set +o pipefail && yes y 2>/dev/null | timeout -k 15 "${FROSTY_TIMEOUT:-300}" "$cli" -remove "$id" ) >>"$log" 2>&1
+  rc=$?
+  if (( rc == 124 || rc == 137 )); then
+    echo "TIMEOUT after ${FROSTY_TIMEOUT:-300}s while removing $id."
+    return 1
+  fi
+  plain="$(sed $'s/\e\\[[0-9;]*[[:alpha:]]//g' "$log")"
+  if grep -Fq "|$id," "$registry" ||
+      grep -Eqi 'fatal:|command not found|Command failed with exit code|(^|[[:space:]])ERROR in[[:space:]]' <<<"$plain"; then
+    echo "Blueprint remove could not be verified for $id (exit $rc)."
+    return 1
+  fi
+  panel_syntax_ok "$panel" "$SNAP" || return 1
+  ( cd "$panel" && php artisan view:clear >/dev/null 2>&1; php artisan config:clear >/dev/null 2>&1 )
+  return 0
+)
+
+remove_one() (
+  local stem="$1" id="$2" log="/tmp/bpi_$1.log"
+  : >"$log" || return 1
+  { remove_blueprint_package "$PANEL_DIR" "$BP" "$id" "$log"; } >>"$log" 2>&1
+)
+
 # Use the same checked install for every package downloaded from the repo.
 install_blueprint_package() (
   local panel="$1" cli="$2" archive="$3" id="$4" log="$5"
@@ -188,6 +267,7 @@ install_blueprint_package() (
   fi
 
   clean_stale "$panel" "$id"
+  snapshot_panel "$panel" "$id" || { echo "Snapshot failed. Install stopped."; return 1; }
   # Exclusive staging preserves archives already present in the panel directory.
   staged="$panel/$id.blueprint"
   if ! (set -o noclobber; : > "$staged"); then
@@ -215,6 +295,7 @@ install_blueprint_package() (
     echo "Blueprint install or frontend build could not be verified for $id."
     return 1
   fi
+  panel_syntax_ok "$panel" "$SNAP" || return 1
 )
 
 # Every package (themes in Blueprint/, extensions in Extensions/) downloads from GitHub.
@@ -242,18 +323,24 @@ bar() { # bar <done> <total>
   printf '%s%s%s%s' "$C_C" "$(rep █ $f)" "$C_DIM" "$(rep ░ $((w-f)))"; printf '%s' "$C_0"
 }
 
-# run_batch <folder> <arrname> <idx...>
+# run_batch <folder> <arrname> <install|remove> <idx...>
 run_batch() {
-  local folder="$1" arrname="$2"; shift 2
+  local folder="$1" arrname="$2" action="$3"; shift 3
   local -n A="$arrname"
   local total=$# count=0 okc=0 failc=0 idx entry stem name pid rc fi=0 start=$SECONDS
   local -a fails=() frames=(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏)
   header; echo
-  printf '  %s%sInstalling %d item(s)%s\n' "$C_B" "$C_F" "$total" "$C_0"
+  local verb="Installing" done_word="installed"
+  [[ "$action" == remove ]] && { verb="Removing"; done_word="removed"; }
+  printf '  %s%s%s %d item(s)%s\n' "$C_B" "$C_F" "$verb" "$total" "$C_0"
   printf '  %sFull log: tail -f /tmp/bpi_<name>.log%s\n\n' "$C_DIM" "$C_0"
   for idx in "$@"; do
-    entry="${A[idx]}"; stem="${entry%%|*}"; name="${entry#*|}"
-    install_one "$folder" "$stem" >/dev/null 2>&1 &
+    entry="${A[idx]}"; stem="$(ent_stem "$entry")"; name="$(ent_name "$entry")"
+    if [[ "$action" == remove ]]; then
+      remove_one "$stem" "$(ent_id "$entry")" >/dev/null 2>&1 &
+    else
+      install_one "$folder" "$stem" >/dev/null 2>&1 &
+    fi
     pid=$!
     local t0=$SECONDS tick=0 live="" cw
     cw="$(tput cols 2>/dev/null || echo 80)"; (( cw < 40 )) && cw=40
@@ -277,7 +364,7 @@ run_batch() {
   printf '\r\e[K  %s %d/%d\n' "$(bar $total $total)" "$total" "$total"
   echo
   box_top
-  box_row "  ${C_B}${C_G}✔ ${okc} installed${C_0}    ${C_B}${C_R}✘ ${failc} failed${C_0}    ${C_DIM}$((SECONDS-start))s${C_0}"
+  box_row "  ${C_B}${C_G}✔ ${okc} ${done_word}${C_0}    ${C_B}${C_R}✘ ${failc} failed${C_0}    ${C_DIM}$((SECONDS-start))s${C_0}"
   local f
   for f in "${fails[@]+"${fails[@]}"}"; do
     box_row "  ${C_R}✘${C_0} ${f%%|*}"
@@ -293,7 +380,7 @@ pick_menu() {
   local title="$1" folder="$2" arrname="$3"
   local -n arr="$arrname"
   local n=${#arr[@]} cur=0 top=0 win i s cnt msg="" input tok a b yn
-  local cols cell_width columns rows W avail focused_name
+  local cols cell_width columns rows W avail focused_name ic
   local -a sel=() picked=()
   for ((i=0; i<n; i++)); do sel[i]=0; done
   while true; do
@@ -313,25 +400,28 @@ pick_menu() {
     (( cur >= top+win )) && top=$(( (cur / columns + 1) * columns - win ))
     cnt=0; for s in "${sel[@]}"; do cnt=$(( cnt + s )); done
 
+    load_reg
+    ic=0; for ((i=0; i<n; i++)); do is_inst "${arr[i]}" && ic=$((ic+1)); done
     printf '\e[?25l'
     header
     rule
     printf ' %s%s%s%s  %s%d/%d selected%s\n' "$C_B" "$C_W" "$title" "$C_0" "$C_DIM" "$cnt" "$n" "$C_0"
     (( top > 0 )) && printf ' %s▲ more%s\n' "$C_DIM" "$C_0" || printf '\n'
     for ((i=top; i<n && i<top+win; i++)); do
-      picker_cell "$i" "${arr[i]#*|}" "${sel[i]}" "$(( i == cur ))" "$cell_width"
+      picker_cell "$i" "$(ent_name "${arr[i]}")" "${sel[i]}" "$(( i == cur ))" "$cell_width" "$(is_inst "${arr[i]}" && echo 1 || echo 0)"
       if (( (i - top + 1) % columns == 0 || i == n - 1 )); then
         printf '\n'
       fi
     done
     (( top+win < n )) && printf ' %s▼ more%s\n' "$C_DIM" "$C_0" || printf '\n'
     rule
-    focused_name="${arr[cur]#*|}"
-    if (( ${#focused_name} > cell_width - 9 )); then
+    focused_name="$(ent_name "${arr[cur]}")"
+    if (( ${#focused_name} > cell_width - 13 )); then
       printf '  %s❯ %s%s\n' "$C_W" "$focused_name" "$C_0"
     fi
     printf '  %s↑↓%s move  %sSpace%s select  %sA%s all  %sN%s none  %s0-9%s type numbers (3,7,1 or 2-9)\n' "$C_C" "$C_DIM" "$C_C" "$C_DIM" "$C_C" "$C_DIM" "$C_C" "$C_DIM" "$C_C" "$C_DIM"
-    printf '  %sEnter%s install  %sB%s back\n' "$C_C" "$C_DIM" "$C_C" "$C_DIM"
+    printf '  %sEnter%s install  %sX%s remove (safe)  %sB%s back\n' "$C_C" "$C_DIM" "$C_C" "$C_DIM" "$C_C" "$C_DIM"
+    printf '  %s●%s installed (%d)  %s○%s not installed  %s[x]%s selected\n' "$C_G" "$C_DIM" "$ic" "$C_DIM" "$C_DIM" "$C_Y" "$C_DIM"
     printf '%s' "$C_0"
     [[ -n "$msg" ]] && printf '\n  %s%s%s' "$C_Y" "$msg" "$C_0"; msg=""
 
@@ -361,6 +451,19 @@ pick_menu() {
                   else msg="Ignored: $tok"; fi
                 done
               fi ;;
+      X)      picked=(); a=0
+              for ((i=0; i<n; i++)); do
+                (( sel[i] )) || continue
+                if is_inst "${arr[i]}"; then picked+=("$i"); else a=$((a+1)); fi
+              done
+              if (( ${#picked[@]} == 0 )); then msg="Select installed items (green ●) first, then press X."; continue; fi
+              if [[ -z "$BP" ]]; then msg="Blueprint is not installed."; continue; fi
+              printf '\e[?25h\n\n  %sREMOVE %d item(s)?%s %sSnapshot is taken first. Type yes:%s ' "$C_R" "${#picked[@]}" "$C_0" "$C_DIM" "$C_0"
+              read -r yn || yn=""
+              if [[ "${yn,,}" == yes ]]; then
+                run_batch "$folder" "$arrname" remove "${picked[@]}"
+                for ((i=0; i<n; i++)); do sel[i]=0; done
+              else msg="Remove cancelled."; fi ;;
       B|Q|ESC|QUIT) return ;;
       ENTER)
         picked=(); for ((i=0; i<n; i++)); do (( sel[i] )) && picked+=("$i"); done
@@ -375,7 +478,7 @@ pick_menu() {
         printf '  %s[Y/n]%s ' "$C_DIM" "$C_0"
         readkey; yn="$KEY"
         if [[ "$yn" == "ENTER" || "$yn" == "Y" ]]; then
-          run_batch "$folder" "$arrname" "${picked[@]}"
+          run_batch "$folder" "$arrname" install "${picked[@]}"
           for ((i=0; i<n; i++)); do sel[i]=0; done
         fi ;;
     esac
