@@ -73,7 +73,7 @@ header() {
   local C_F="$C_C"
   box_top
   box_row " ${C_B}${C_W}❄  Petro.Frosty.exe  ·  Blueprint${C_0}"
-  box_row " ${C_BL}Themes & Extensions Installer  v1.6${C_0}"
+  box_row " ${C_BL}Themes & Extensions Installer  v1.7${C_0}"
   box_bot
   printf ' %sUser%s %.14s  %sHost%s %.20s  %sTime%s %(%H:%M)T\n' \
     "$C_C" "$C_0" "${USER:-$EUID}" "$C_C" "$C_0" "${HOSTNAME:-unknown}" "$C_C" "$C_0" -1
@@ -136,6 +136,10 @@ blueprint_panel_ready() {
 clean_stale() {
   local panel="$1" id="$2" f
   pgrep -f 'blueprint\.sh|blueprint -(install|remove|rerun)' >/dev/null 2>&1 && return 0
+  # Blueprint lock = plain file "$panel/.blueprint/lock" (no extension), per scripts/libraries/lock.sh.
+  if [[ -f "$panel/.blueprint/lock" ]]; then
+    rm -f -- "$panel/.blueprint/lock" && echo "Removed stale lock: $panel/.blueprint/lock"
+  fi
   while IFS= read -r f; do
     [[ -n "$f" ]] || continue
     echo "Removed stale lock: $f"
