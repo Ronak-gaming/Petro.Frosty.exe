@@ -171,7 +171,14 @@ install_blueprint_package() (
   cp -- "$archive" "$staged" || return 1
 
   # Ignore yes receiving SIGPIPE. Preserve Blueprint's exit status.
-  ( cd "$panel" && set +o pipefail && yes y | "$cli" -install "$id" ) >>"$log" 2>&1 || return 1
+  # timeout kills whole process group, so a stuck build cannot hang forever.
+  ( cd "$panel" && set +o pipefail && yes y 2>/dev/null | timeout -k 15 "${FROSTY_TIMEOUT:-900}" "$cli" -install "$id" ) >>"$log" 2>&1
+  local rc=$?
+  if (( rc == 124 || rc == 137 )); then
+    echo "TIMEOUT after ${FROSTY_TIMEOUT:-900}s while installing $id. Likely low RAM during frontend build."
+    return 1
+  fi
+  (( rc == 0 )) || return 1
   registry="$panel/.blueprint/extensions/blueprint/private/db/installed_extensions"
   plain="$(sed $'s/\e\\[[0-9;]*[[:alpha:]]//g' "$log")"
   if ! grep -Fq "|$id," "$registry" ||
@@ -219,9 +226,13 @@ run_batch() {
     entry="${A[idx]}"; stem="${entry%%|*}"; name="${entry#*|}"
     install_one "$folder" "$stem" >/dev/null 2>&1 &
     pid=$!
+    local t0=$SECONDS tick=0 live=""
     while kill -0 "$pid" 2>/dev/null; do
-      printf '\r\e[K  %s%s%s %s %d/%d  %s%s%s' "$C_C" "${frames[fi]}" "$C_0" "$(bar $count $total)" "$count" "$total" "$C_W" "$name" "$C_0"
-      fi=$(( (fi+1) % 10 )); sleep 0.1
+      if (( tick % 10 == 0 )); then
+        live="$(tail -c 400 "/tmp/bpi_$stem.log" 2>/dev/null | tr '\r' '\n' | sed $'s/\e\\[[0-9;?]*[[:alpha:]]//g' | grep -v '^[[:space:]]*$' | tail -n1 | cut -c1-30)"
+      fi
+      printf '\r\e[K  %s%s%s %s %d/%d  %s%s %s%ds %s%s%s' "$C_C" "${frames[fi]}" "$C_0" "$(bar $count $total)" "$count" "$total" "$C_W" "$name" "$C_DIM" "$((SECONDS-t0))" "$live" "$C_0" ""
+      fi=$(( (fi+1) % 10 )); tick=$((tick+1)); sleep 0.1
     done
     wait "$pid"; rc=$?
     count=$((count+1))
