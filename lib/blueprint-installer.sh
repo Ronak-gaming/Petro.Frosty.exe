@@ -240,20 +240,25 @@ run_batch() {
   local total=$# count=0 okc=0 failc=0 idx entry stem name pid rc fi=0 start=$SECONDS
   local -a fails=() frames=(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏)
   header; echo
-  printf '  %s%sInstalling %d item(s)%s\n\n' "$C_B" "$C_F" "$total" "$C_0"
+  printf '  %s%sInstalling %d item(s)%s\n' "$C_B" "$C_F" "$total" "$C_0"
+  printf '  %sFull log: tail -f /tmp/bpi_<name>.log%s\n\n' "$C_DIM" "$C_0"
   for idx in "$@"; do
     entry="${A[idx]}"; stem="${entry%%|*}"; name="${entry#*|}"
     install_one "$folder" "$stem" >/dev/null 2>&1 &
     pid=$!
-    local t0=$SECONDS tick=0 live=""
+    local t0=$SECONDS tick=0 live="" cw
+    cw="$(tput cols 2>/dev/null || echo 80)"; (( cw < 40 )) && cw=40
     while kill -0 "$pid" 2>/dev/null; do
-      if (( tick % 10 == 0 )); then
-        live="$(tail -c 400 "/tmp/bpi_$stem.log" 2>/dev/null | tr '\r' '\n' | sed $'s/\e\\[[0-9;?]*[[:alpha:]]//g' | grep -v '^[[:space:]]*$' | tail -n1 | cut -c1-30)"
+      if (( tick % 5 == 0 )); then
+        live="$(tail -c 600 "/tmp/bpi_$stem.log" 2>/dev/null | tr '\r' '\n' | sed $'s/\e\\[[0-9;?]*[[:alpha:]]//g' | grep -v '^[[:space:]]*$' | tail -n1)"
       fi
-      # fixed width line: never wraps, so no scroll spam on narrow terminals
-      printf '\r\e[K  %s%s%s %s %d/%d  %s%.22s %s%ds %.18s%s' "$C_C" "${frames[fi]}" "$C_0" "$(bar $count $total)" "$count" "$total" "$C_W" "$name" "$C_DIM" "$((SECONDS-t0))" "$live" "$C_0"
+      # line 1: spinner + bar. line 2: full live log line (cut only at terminal edge, never wraps).
+      printf '\r\e[K  %s%s%s %s %d/%d  %s%.22s %s%ds%s\n\e[K  %s%.*s%s\e[A' \
+        "$C_C" "${frames[fi]}" "$C_0" "$(bar $count $total)" "$count" "$total" "$C_W" "$name" "$C_DIM" "$((SECONDS-t0))" "$C_0" \
+        "$C_Y" "$((cw-4))" "$live" "$C_0"
       fi=$(( (fi+1) % 10 )); tick=$((tick+1)); sleep 0.1
     done
+    printf '\r\e[K\n\e[K\e[A\r'
     wait "$pid"; rc=$?
     count=$((count+1))
     printf '\r\e[K'
