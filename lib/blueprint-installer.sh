@@ -73,7 +73,7 @@ header() {
   local C_F="$C_C"
   box_top
   box_row " ${C_B}${C_W}❄  Petro.Frosty.exe  ·  Blueprint${C_0}"
-  box_row " ${C_BL}Themes & Extensions Installer  v1.5 (full live log)${C_0}"
+  box_row " ${C_BL}Themes & Extensions Installer  v1.6${C_0}"
   box_bot
   printf ' %sUser%s %.14s  %sHost%s %.20s  %sTime%s %(%H:%M)T\n' \
     "$C_C" "$C_0" "${USER:-$EUID}" "$C_C" "$C_0" "${HOSTNAME:-unknown}" "$C_C" "$C_0" -1
@@ -140,7 +140,12 @@ clean_stale() {
     [[ -n "$f" ]] || continue
     echo "Removed stale lock: $f"
     rm -f -- "$f"
-  done < <(find "$panel/.blueprint" -maxdepth 6 -type f \( -iname '*.lock' -o -iname '.lock' -o -iname '*lockfile*' \) 2>/dev/null)
+  done < <({
+    find "$panel/.blueprint" -maxdepth 6 -type f \( -iname '*.lock' -o -iname '.lock' -o -iname '*lockfile*' -o -iname '*.lck' \) 2>/dev/null
+    find "$panel" -maxdepth 3 \( -path '*/vendor' -o -path '*/node_modules' -o -path '*/storage' -o -path '*/.git' \) -prune -o -type f \
+      \( -iname '*blueprint*lock*' -o -iname '.lock' -o -iname '*lockfile*' -o -iname '*.lck' \) -print 2>/dev/null
+    find /tmp /var/tmp /run -maxdepth 2 -type f \( -iname '*blueprint*lock*' -o -iname '*blueprint*.lck' \) 2>/dev/null
+  } | sort -u)
   if [[ -e "$panel/$id.blueprint" ]]; then
     mv -f -- "$panel/$id.blueprint" "/var/tmp/frosty-stale-$id.blueprint" &&
       echo "Moved stale $id.blueprint to /var/tmp/frosty-stale-$id.blueprint"
