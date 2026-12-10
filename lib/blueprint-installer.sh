@@ -172,7 +172,8 @@ install_blueprint_package() (
 
   # Ignore yes receiving SIGPIPE. Preserve Blueprint's exit status.
   # timeout kills whole process group, so a stuck build cannot hang forever.
-  ( cd "$panel" && set +o pipefail && yes y 2>/dev/null | timeout -k 15 "${FROSTY_TIMEOUT:-900}" "$cli" -install "$id" ) >>"$log" 2>&1
+  # setsid = no controlling terminal. Scripts that read /dev/tty cannot hang on a hidden prompt.
+  ( cd "$panel" && setsid -w bash -c 'set +o pipefail; yes y 2>/dev/null | timeout -k 15 "$1" "$2" -install "$3"' _ "${FROSTY_TIMEOUT:-900}" "$cli" "$id" </dev/null ) >>"$log" 2>&1
   local rc=$?
   if (( rc == 124 || rc == 137 )); then
     echo "TIMEOUT after ${FROSTY_TIMEOUT:-900}s while installing $id. Likely low RAM during frontend build."
@@ -231,7 +232,8 @@ run_batch() {
       if (( tick % 10 == 0 )); then
         live="$(tail -c 400 "/tmp/bpi_$stem.log" 2>/dev/null | tr '\r' '\n' | sed $'s/\e\\[[0-9;?]*[[:alpha:]]//g' | grep -v '^[[:space:]]*$' | tail -n1 | cut -c1-30)"
       fi
-      printf '\r\e[K  %s%s%s %s %d/%d  %s%s %s%ds %s%s%s' "$C_C" "${frames[fi]}" "$C_0" "$(bar $count $total)" "$count" "$total" "$C_W" "$name" "$C_DIM" "$((SECONDS-t0))" "$live" "$C_0" ""
+      # fixed width line: never wraps, so no scroll spam on narrow terminals
+      printf '\r\e[K  %s%s%s %s %d/%d  %s%.22s %s%ds %.18s%s' "$C_C" "${frames[fi]}" "$C_0" "$(bar $count $total)" "$count" "$total" "$C_W" "$name" "$C_DIM" "$((SECONDS-t0))" "$live" "$C_0"
       fi=$(( (fi+1) % 10 )); tick=$((tick+1)); sleep 0.1
     done
     wait "$pid"; rc=$?
