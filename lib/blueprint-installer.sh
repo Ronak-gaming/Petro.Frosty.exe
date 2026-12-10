@@ -131,6 +131,23 @@ blueprint_panel_ready() {
   fi
 }
 
+# Killed installs leave a lockfile and a staged .blueprint file. Both block the next install.
+# Clean them only when no Blueprint process is running.
+clean_stale() {
+  local panel="$1" id="$2" f
+  pgrep -f 'blueprint\.sh|blueprint -(install|remove|rerun)' >/dev/null 2>&1 && return 0
+  while IFS= read -r f; do
+    [[ -n "$f" ]] || continue
+    echo "Removed stale lock: $f"
+    rm -f -- "$f"
+  done < <(find "$panel/.blueprint" -maxdepth 6 -type f \( -iname '*.lock' -o -iname '.lock' -o -iname '*lockfile*' \) 2>/dev/null)
+  if [[ -e "$panel/$id.blueprint" ]]; then
+    mv -f -- "$panel/$id.blueprint" "/var/tmp/frosty-stale-$id.blueprint" &&
+      echo "Moved stale $id.blueprint to /var/tmp/frosty-stale-$id.blueprint"
+  fi
+  return 0
+}
+
 # Use the same checked install for every package downloaded from the repo.
 install_blueprint_package() (
   local panel="$1" cli="$2" archive="$3" id="$4" log="$5"
@@ -161,6 +178,7 @@ install_blueprint_package() (
     echo "Panel file backup: $backup"
   fi
 
+  clean_stale "$panel" "$id"
   # Exclusive staging preserves archives already present in the panel directory.
   staged="$panel/$id.blueprint"
   if ! (set -o noclobber; : > "$staged"); then
@@ -172,11 +190,11 @@ install_blueprint_package() (
 
   # Ignore yes receiving SIGPIPE. Preserve Blueprint's exit status.
   # timeout kills whole process group, so a stuck build cannot hang forever.
-  # setsid = no controlling terminal. Scripts that read /dev/tty cannot hang on a hidden prompt.
-  ( cd "$panel" && setsid -w bash -c 'set +o pipefail; yes y 2>/dev/null | timeout -k 15 "$1" "$2" -install "$3"' _ "${FROSTY_TIMEOUT:-900}" "$cli" "$id" </dev/null ) >>"$log" 2>&1
+  # timeout kills whole process group, so a stuck install cannot hang forever.
+  ( cd "$panel" && set +o pipefail && yes y 2>/dev/null | timeout -k 15 "${FROSTY_TIMEOUT:-300}" "$cli" -install "$id" ) >>"$log" 2>&1
   local rc=$?
   if (( rc == 124 || rc == 137 )); then
-    echo "TIMEOUT after ${FROSTY_TIMEOUT:-900}s while installing $id. Likely low RAM during frontend build."
+    echo "TIMEOUT after ${FROSTY_TIMEOUT:-300}s while installing $id. Likely low RAM during frontend build."
     return 1
   fi
   (( rc == 0 )) || return 1
