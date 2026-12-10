@@ -131,7 +131,7 @@ blueprint_panel_ready() {
   fi
 }
 
-# Use the same checked install for public packages and user-provided archives.
+# Use the same checked install for every package downloaded from the repo.
 install_blueprint_package() (
   local panel="$1" cli="$2" archive="$3" id="$4" log="$5"
   local manifest archive_id target version staged registry plain
@@ -150,7 +150,7 @@ install_blueprint_package() (
     echo "Package targets Blueprint $target. Installed script declares $version."
   fi
 
-  if [[ "${6:-}" == theme || "$id" == nebula ]]; then
+  if [[ "${6:-}" == theme ]]; then
     local backup
     backup="$(mktemp /var/tmp/frosty-theme-before.XXXXXXXX.tar.gz)" || return 1
     if ! tar -czf "$backup" --exclude=./vendor --exclude=./node_modules --exclude=./storage \
@@ -182,25 +182,21 @@ install_blueprint_package() (
   fi
 )
 
+# Every package (themes in Blueprint/, extensions in Extensions/) downloads from GitHub.
 # Install logs are retained for both Blueprint output and verification failures.
 install_one() (
   local folder="$1" stem="$2" archive id kind=extension log="/tmp/bpi_$2.log"
   : >"$log" || return 1
   {
-    if [[ "$stem" == nebula ]]; then
-      archive="${FROSTY_NEBULA_ARCHIVE:-${FROSTY_PRIVATE_DIR:-/opt/frosty-private}/nebula.blueprint}"
-      if [[ ! -f "$archive" ]]; then
-        echo "Nebula archive missing. Place your copy at $archive."
-        exit 1
-      fi
-      install_blueprint_package "$PANEL_DIR" "$BP" "$archive" nebula "$log" theme
-      exit $?
-    fi
     archive="$(mktemp /tmp/bpi_XXXXXX)" || exit 1
     trap 'rm -f -- "$archive"' EXIT
-    curl -fsSL --retry 2 -o "$archive" "$RAW/$folder/$stem.blueprint" || exit 1
-    id="$(unzip -p "$archive" conf.yml 2>/dev/null || unzip -p "$archive" ./conf.yml 2>/dev/null)" || exit 1
+    echo "Download: $RAW/$folder/$stem.blueprint"
+    curl -fsSL --retry 3 --retry-delay 2 -o "$archive" "$RAW/$folder/$stem.blueprint" || {
+      echo "Download failed: $RAW/$folder/$stem.blueprint"; exit 1; }
+    id="$(unzip -p "$archive" conf.yml 2>/dev/null || unzip -p "$archive" ./conf.yml 2>/dev/null)" || {
+      echo "Not a valid .blueprint archive: $stem"; exit 1; }
     id="$(tr -d "\042\047" <<<"$id" | sed -nE 's/^[[:blank:]]+identifier:[[:blank:]]*([a-zA-Z0-9_.-]+)[[:space:]]*$/\1/p')"
+    [[ -n "$id" ]] || { echo "No identifier in conf.yml for $stem"; exit 1; }
     [[ "$folder" == Blueprint ]] && kind=theme
     install_blueprint_package "$PANEL_DIR" "$BP" "$archive" "$id" "$log" "$kind"
   } >>"$log" 2>&1
