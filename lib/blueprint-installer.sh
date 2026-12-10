@@ -248,7 +248,7 @@ pick_menu() {
   local title="$1" folder="$2" arrname="$3"
   local -n arr="$arrname"
   local n=${#arr[@]} cur=0 top=0 win i s cnt msg="" input tok a b yn
-  local cols cell_width columns rows W focused_name
+  local cols cell_width columns rows W avail focused_name
   local -a sel=() picked=()
   for ((i=0; i<n; i++)); do sel[i]=0; done
   while true; do
@@ -256,9 +256,12 @@ pick_menu() {
     rows="$(tput lines 2>/dev/null || echo 24)"
     (( cols < 20 )) && cols=20
     W=$(( cols > 78 ? 76 : cols - 2 ))
+    avail=$(( cols - 2 ))
     columns=1
-    (( W >= 66 )) && columns=2
-    cell_width=$(( (W + 2) / columns ))
+    (( avail >= 66 )) && columns=2
+    (( avail >= 100 )) && columns=3
+    (( avail >= 140 )) && columns=4
+    cell_width=$(( (avail + 2) / columns ))
     win=$(( (rows > 15 ? rows - 14 : 1) * columns ))
     top=$(( top / columns * columns ))
     (( cur < top )) && top=$(( cur / columns * columns ))
@@ -282,7 +285,7 @@ pick_menu() {
     if (( ${#focused_name} > cell_width - 9 )); then
       printf '  %s❯ %s%s\n' "$C_W" "$focused_name" "$C_0"
     fi
-    printf '  %s↑↓%s move  %sSpace%s select  %sA%s all  %sN%s none  %sT%s type numbers\n' "$C_C" "$C_DIM" "$C_C" "$C_DIM" "$C_C" "$C_DIM" "$C_C" "$C_DIM" "$C_C" "$C_DIM"
+    printf '  %s↑↓%s move  %sSpace%s select  %sA%s all  %sN%s none  %s0-9%s type numbers (3,7,1 or 2-9)\n' "$C_C" "$C_DIM" "$C_C" "$C_DIM" "$C_C" "$C_DIM" "$C_C" "$C_DIM" "$C_C" "$C_DIM"
     printf '  %sEnter%s install  %sB%s back\n' "$C_C" "$C_DIM" "$C_C" "$C_DIM"
     printf '%s' "$C_0"
     [[ -n "$msg" ]] && printf '\n  %s%s%s' "$C_Y" "$msg" "$C_0"; msg=""
@@ -299,8 +302,10 @@ pick_menu() {
       A)      if (( cnt == n )); then for ((i=0; i<n; i++)); do sel[i]=0; done
               else for ((i=0; i<n; i++)); do sel[i]=1; done; fi ;;
       N)      for ((i=0; i<n; i++)); do sel[i]=0; done ;;
-      T)      printf '\e[?25h\n\n  %sNumbers (e.g. 1 3 5-8, or A for all):%s ' "$C_Y" "$C_0"
-              read -r input || input=""; input="${input^^}"
+      T|[0-9]) printf '\e[?25h\n\n  %sNumbers (e.g. 3,7,1 or 2 3 4 or 5-8, A = all):%s ' "$C_Y" "$C_0"
+              if [[ "$KEY" == [0-9] ]]; then read -e -i "$KEY" -r input || input=""
+              else read -r input || input=""; fi
+              input="${input^^}"
               if [[ "$input" == "A" ]]; then for ((i=0; i<n; i++)); do sel[i]=1; done
               else
                 for tok in ${input//,/ }; do
