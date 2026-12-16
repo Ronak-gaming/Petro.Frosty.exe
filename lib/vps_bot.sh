@@ -619,8 +619,14 @@ install_vps_bot() {
         echo ""
         echo -e "  ${C_YELLOW:-}Private/NAT address detected.${C_RESET:-} Web console links will only open from your LAN/VPN."
         echo "  For access from anywhere, put a Cloudflare Tunnel (service http://localhost:${FROSTY_WEBSSH_PORT}) in front and enter its URL."
-        read -rp "  Public console URL (e.g. https://term.example.com) [Enter = use http://${node_ip}:${FROSTY_WEBSSH_PORT}]: " web_url
-        web_url="${web_url%/}"
+        read -rp "  Console domain (e.g. freevps.apexhost.co.in) [Enter = skip, private link only]: " web_url
+        web_url="${web_url//[[:space:]]/}"; web_url="${web_url%/}"
+        if [[ -n "$web_url" && ! "$web_url" =~ ^https?:// ]]; then web_url="https://${web_url}"; fi
+        if [[ -z "$web_url" ]]; then
+            echo -e "  ${C_YELLOW:-}No domain set: web console stays disabled for users until you run /admin seturl <domain> in Discord.${C_RESET:-}"
+        else
+            echo "  Cloudflare: add Public Hostname ${web_url#*://} -> http://localhost:${FROSTY_WEBSSH_PORT}"
+        fi
     fi
 
     _frosty_env_set DISCORD_BOT_TOKEN "$bot_token"
