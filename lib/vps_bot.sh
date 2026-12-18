@@ -557,7 +557,13 @@ _frosty_bot_free_vps_setup() {
 
     echo ""
     echo "  Free VPS rewards (invites -> vouch -> auto VPS in tickets). Press Enter to skip / keep."
-    local vouch_id ticket_cat cur_v cur_t
+    local vouch_id ticket_cat cur_v cur_t falcon_id cur_f
+    cur_f="$(_frosty_env_get FALCON_BOT_ID)"
+    read -rp "  Falcon bot ID (right-click the Falcon bot -> Copy User ID; Enter = auto-detect by name)${cur_f:+ [${cur_f}]}: " falcon_id
+    falcon_id="${falcon_id//[[:space:]]/}"
+    if [[ "$falcon_id" =~ ^[0-9]{15,22}$ ]]; then _frosty_env_set FALCON_BOT_ID "$falcon_id"
+    elif [[ -n "$falcon_id" ]]; then _frosty_warn "Not a valid user ID — skipped"; fi
+    [[ -z "$(_frosty_env_get INVITE_SOURCE)" ]] && _frosty_env_set INVITE_SOURCE "falcon"
     cur_v="$(_frosty_env_get VOUCH_CHANNEL_ID)"; cur_t="$(_frosty_env_get TICKET_CATEGORY_ID)"
     read -rp "  Vouch channel ID (VOUCH_CHANNEL_ID)${cur_v:+ [${cur_v}]}: " vouch_id
     vouch_id="${vouch_id//[[:space:]]/}"
@@ -568,7 +574,8 @@ _frosty_bot_free_vps_setup() {
     if [[ "$ticket_cat" =~ ^[0-9]{15,22}$ ]]; then _frosty_env_set TICKET_CATEGORY_ID "$ticket_cat"; fi
     [[ -z "$(_frosty_env_get VOUCH_CHANNEL_ID)" ]] && _frosty_warn "No vouch channel set: 'free vps' will answer 'not configured' until you add VOUCH_CHANNEL_ID to .env"
     echo "    How to get a channel ID: Discord Settings -> Advanced -> Developer Mode ON, then right-click the channel -> Copy Channel ID."
-    echo "    Remember: Developer Portal -> Bot -> turn ON 'Server Members Intent' + 'Message Content Intent'."
+    echo "    Invites are read from the Falcon bot: the user types -i in the ticket and the bot reads Falcon's answer (old invites count too)."
+    echo "    Remember: Developer Portal -> Bot -> turn ON 'Message Content Intent'. Falcon must be able to answer inside the ticket channels."
     echo "    The bot needs View Channel + Read Message History in the vouch channel."
 }
 
@@ -577,7 +584,7 @@ _frosty_bot_check_intents() {
     local pm2_chk; load_module "pm2.sh"; pm2_chk="$(_frosty_pm2_bin 2>/dev/null)"
     sleep 4
     if [[ -n "$pm2_chk" ]] && "$pm2_chk" logs vps-bot --lines 40 --nostream 2>&1 | grep -qi "PrivilegedIntentsRequired\|privileged intent"; then
-        _frosty_fail "Discord refused to start the bot: turn ON 'Server Members Intent' and 'Message Content Intent' in the Developer Portal (Bot tab), then run [6] Restart."
+        _frosty_fail "Discord refused to start the bot: turn ON 'Message Content Intent' (plus 'Server Members Intent' only if INVITE_SOURCE=builtin) in the Developer Portal (Bot tab), then run [6] Restart."
         echo "    Don't want free-VPS/invite tracking? Put FREE_VPS_ENABLED=false in ${FROSTY_VPSBOT_DIR}/.env and restart."
         return 1
     fi
@@ -622,12 +629,11 @@ install_vps_bot() {
     [[ -z "$bot_token" ]] && { _frosty_fail "Bot token required"; return 1; }
     if _frosty_detect_bot_from_token "$bot_token"; then
         _frosty_ok "Auto-Detected Discord Bot: ${DETECTED_BOT_NAME} (ID: ${DETECTED_BOT_ID})"
-        echo "    Invite link (scopes bot + applications.commands; includes Manage Server for invite tracking):"
-        echo "    https://discord.com/oauth2/authorize?client_id=${DETECTED_BOT_ID}&scope=bot%20applications.commands&permissions=2147568672"
+        echo "    Invite link (scopes bot + applications.commands):"
+        echo "    https://discord.com/oauth2/authorize?client_id=${DETECTED_BOT_ID}&scope=bot%20applications.commands&permissions=2147568640"
         echo ""
-        echo -e "    ${C_YELLOW:-}IMPORTANT:${C_RESET:-} Discord Developer Portal -> your app -> Bot -> turn ON"
-        echo "      • SERVER MEMBERS INTENT   • MESSAGE CONTENT INTENT"
-        echo "    (needed for invite tracking + the 'free vps' ticket trigger; without them the bot will not start)"
+        echo -e "    ${C_YELLOW:-}IMPORTANT:${C_RESET:-} Discord Developer Portal -> your app -> Bot -> turn ON  MESSAGE CONTENT INTENT"
+        echo "    (needed to read 'free vps' and Falcon's -i answer in tickets; without it the bot will not start)"
     else
         _frosty_warn "Could not verify the token with Discord (offline or wrong token) — continuing"
     fi
