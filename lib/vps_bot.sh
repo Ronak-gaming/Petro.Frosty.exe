@@ -503,7 +503,7 @@ _frosty_bot_backup_and_clone() {
 
     # The repo must contain the v4 bot, otherwise the old (broken) one would be installed.
     local need
-    for need in main.py webterm.py storage.py docker_utils.py views.py config.py requirements.txt terminal.html static/xterm.js; do
+    for need in main.py webterm.py storage.py docker_utils.py views.py config.py freevps.py requirements.txt terminal.html static/xterm.js; do
         if [[ ! -e "${new_dir}/${need}" ]]; then
             _frosty_fail "The repository does not contain the v4 bot (missing: ${need})."
             echo "    Upload the contents of Apex-Hosting-vps-bot-v4.zip (files at the repo root) to ${FROSTY_VPSBOT_REPO} (branch main), then retry."
@@ -590,8 +590,12 @@ install_vps_bot() {
     [[ -z "$bot_token" ]] && { _frosty_fail "Bot token required"; return 1; }
     if _frosty_detect_bot_from_token "$bot_token"; then
         _frosty_ok "Auto-Detected Discord Bot: ${DETECTED_BOT_NAME} (ID: ${DETECTED_BOT_ID})"
-        echo "    Invite link (scopes bot + applications.commands):"
-        echo "    https://discord.com/oauth2/authorize?client_id=${DETECTED_BOT_ID}&scope=bot%20applications.commands&permissions=2147483648"
+        echo "    Invite link (scopes bot + applications.commands; includes Manage Server for invite tracking):"
+        echo "    https://discord.com/oauth2/authorize?client_id=${DETECTED_BOT_ID}&scope=bot%20applications.commands&permissions=2147568672"
+        echo ""
+        echo -e "    ${C_YELLOW:-}IMPORTANT:${C_RESET:-} Discord Developer Portal -> your app -> Bot -> turn ON"
+        echo "      • SERVER MEMBERS INTENT   • MESSAGE CONTENT INTENT"
+        echo "    (needed for invite tracking + the 'free vps' ticket trigger; without them the bot will not start)"
     else
         _frosty_warn "Could not verify the token with Discord (offline or wrong token) — continuing"
     fi
@@ -636,6 +640,19 @@ install_vps_bot() {
     _frosty_env_get SSH_DISPLAY >/dev/null 2>&1 && [[ -n "$(_frosty_env_get SSH_DISPLAY)" ]] || _frosty_env_set SSH_DISPLAY "$ssh_mode"
     _frosty_env_set WEB_PORT "$FROSTY_WEBSSH_PORT"
     [[ -n "$web_url" ]] && _frosty_env_set WEB_BASE_URL "$web_url"
+
+    echo ""
+    echo "  Free VPS rewards (invites -> vouch -> auto VPS in tickets). Press Enter to skip / keep."
+    local vouch_id ticket_cat cur_v cur_t
+    cur_v="$(_frosty_env_get VOUCH_CHANNEL_ID)"; cur_t="$(_frosty_env_get TICKET_CATEGORY_ID)"
+    read -rp "  Vouch channel ID (VOUCH_CHANNEL_ID)${cur_v:+ [${cur_v}]}: " vouch_id
+    vouch_id="${vouch_id//[[:space:]]/}"
+    if [[ "$vouch_id" =~ ^[0-9]{15,22}$ ]]; then _frosty_env_set VOUCH_CHANNEL_ID "$vouch_id"
+    elif [[ -n "$vouch_id" ]]; then _frosty_warn "Not a valid channel ID — skipped (set VOUCH_CHANNEL_ID in .env later)"; fi
+    read -rp "  Ticket category ID (optional; channels named ticket-* already work)${cur_t:+ [${cur_t}]}: " ticket_cat
+    ticket_cat="${ticket_cat//[[:space:]]/}"
+    if [[ "$ticket_cat" =~ ^[0-9]{15,22}$ ]]; then _frosty_env_set TICKET_CATEGORY_ID "$ticket_cat"; fi
+    [[ -z "$(_frosty_env_get VOUCH_CHANNEL_ID)" ]] && _frosty_warn "No vouch channel set: 'free vps' will answer 'not configured' until you add VOUCH_CHANNEL_ID to .env"
     chmod 600 "${FROSTY_VPSBOT_DIR}/.env"
     _frosty_ok "Settings saved to ${FROSTY_VPSBOT_DIR}/.env"
 
@@ -657,7 +674,12 @@ PYEOF
     fi
 
     _frosty_bot_write_start_and_run
-    sleep 3
+    sleep 4
+    local pm2_chk; load_module "pm2.sh"; pm2_chk="$(_frosty_pm2_bin 2>/dev/null)"
+    if [[ -n "$pm2_chk" ]] && "$pm2_chk" logs vps-bot --lines 40 --nostream 2>&1 | grep -qi "PrivilegedIntentsRequired\|privileged intent"; then
+        _frosty_fail "Discord refused to start the bot: turn ON 'Server Members Intent' and 'Message Content Intent' in the Developer Portal (Bot tab), then run [6] Restart."
+        echo "    Don't want free-VPS/invite tracking? Put FREE_VPS_ENABLED=false in ${FROSTY_VPSBOT_DIR}/.env and restart."
+    fi
     if curl -fs -m 5 "http://127.0.0.1:${FROSTY_WEBSSH_PORT}/health" >/dev/null 2>&1; then
         _frosty_ok "Web terminal server is up on port ${FROSTY_WEBSSH_PORT}"
     else
