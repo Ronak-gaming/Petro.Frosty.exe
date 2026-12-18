@@ -552,6 +552,38 @@ STARTEOF
     _frosty_pm2_start "vps-bot" "$FROSTY_VPSBOT_DIR" "bash" "start.sh"
 }
 
+# Free VPS settings (vouch channel + ticket category). Used by Install AND Update. Enter = keep current / skip.
+_frosty_bot_free_vps_setup() {
+
+    echo ""
+    echo "  Free VPS rewards (invites -> vouch -> auto VPS in tickets). Press Enter to skip / keep."
+    local vouch_id ticket_cat cur_v cur_t
+    cur_v="$(_frosty_env_get VOUCH_CHANNEL_ID)"; cur_t="$(_frosty_env_get TICKET_CATEGORY_ID)"
+    read -rp "  Vouch channel ID (VOUCH_CHANNEL_ID)${cur_v:+ [${cur_v}]}: " vouch_id
+    vouch_id="${vouch_id//[[:space:]]/}"
+    if [[ "$vouch_id" =~ ^[0-9]{15,22}$ ]]; then _frosty_env_set VOUCH_CHANNEL_ID "$vouch_id"
+    elif [[ -n "$vouch_id" ]]; then _frosty_warn "Not a valid channel ID — skipped (set VOUCH_CHANNEL_ID in .env later)"; fi
+    read -rp "  Ticket category ID (optional; channels named ticket-* already work)${cur_t:+ [${cur_t}]}: " ticket_cat
+    ticket_cat="${ticket_cat//[[:space:]]/}"
+    if [[ "$ticket_cat" =~ ^[0-9]{15,22}$ ]]; then _frosty_env_set TICKET_CATEGORY_ID "$ticket_cat"; fi
+    [[ -z "$(_frosty_env_get VOUCH_CHANNEL_ID)" ]] && _frosty_warn "No vouch channel set: 'free vps' will answer 'not configured' until you add VOUCH_CHANNEL_ID to .env"
+    echo "    How to get a channel ID: Discord Settings -> Advanced -> Developer Mode ON, then right-click the channel -> Copy Channel ID."
+    echo "    Remember: Developer Portal -> Bot -> turn ON 'Server Members Intent' + 'Message Content Intent'."
+    echo "    The bot needs View Channel + Read Message History in the vouch channel."
+}
+
+# After (re)start: catch Discord refusing to start the bot because the intents are still OFF.
+_frosty_bot_check_intents() {
+    local pm2_chk; load_module "pm2.sh"; pm2_chk="$(_frosty_pm2_bin 2>/dev/null)"
+    sleep 4
+    if [[ -n "$pm2_chk" ]] && "$pm2_chk" logs vps-bot --lines 40 --nostream 2>&1 | grep -qi "PrivilegedIntentsRequired\|privileged intent"; then
+        _frosty_fail "Discord refused to start the bot: turn ON 'Server Members Intent' and 'Message Content Intent' in the Developer Portal (Bot tab), then run [6] Restart."
+        echo "    Don't want free-VPS/invite tracking? Put FREE_VPS_ENABLED=false in ${FROSTY_VPSBOT_DIR}/.env and restart."
+        return 1
+    fi
+    return 0
+}
+
 install_vps_bot() {
     echo ""
     echo -e "${C_CYAN:-}== Installing Apex Hosting VPS Bot v4 (slash commands + Web Terminal) ==${C_RESET:-}"
@@ -641,18 +673,7 @@ install_vps_bot() {
     _frosty_env_set WEB_PORT "$FROSTY_WEBSSH_PORT"
     [[ -n "$web_url" ]] && _frosty_env_set WEB_BASE_URL "$web_url"
 
-    echo ""
-    echo "  Free VPS rewards (invites -> vouch -> auto VPS in tickets). Press Enter to skip / keep."
-    local vouch_id ticket_cat cur_v cur_t
-    cur_v="$(_frosty_env_get VOUCH_CHANNEL_ID)"; cur_t="$(_frosty_env_get TICKET_CATEGORY_ID)"
-    read -rp "  Vouch channel ID (VOUCH_CHANNEL_ID)${cur_v:+ [${cur_v}]}: " vouch_id
-    vouch_id="${vouch_id//[[:space:]]/}"
-    if [[ "$vouch_id" =~ ^[0-9]{15,22}$ ]]; then _frosty_env_set VOUCH_CHANNEL_ID "$vouch_id"
-    elif [[ -n "$vouch_id" ]]; then _frosty_warn "Not a valid channel ID — skipped (set VOUCH_CHANNEL_ID in .env later)"; fi
-    read -rp "  Ticket category ID (optional; channels named ticket-* already work)${cur_t:+ [${cur_t}]}: " ticket_cat
-    ticket_cat="${ticket_cat//[[:space:]]/}"
-    if [[ "$ticket_cat" =~ ^[0-9]{15,22}$ ]]; then _frosty_env_set TICKET_CATEGORY_ID "$ticket_cat"; fi
-    [[ -z "$(_frosty_env_get VOUCH_CHANNEL_ID)" ]] && _frosty_warn "No vouch channel set: 'free vps' will answer 'not configured' until you add VOUCH_CHANNEL_ID to .env"
+    _frosty_bot_free_vps_setup
     chmod 600 "${FROSTY_VPSBOT_DIR}/.env"
     _frosty_ok "Settings saved to ${FROSTY_VPSBOT_DIR}/.env"
 
@@ -674,12 +695,7 @@ PYEOF
     fi
 
     _frosty_bot_write_start_and_run
-    sleep 4
-    local pm2_chk; load_module "pm2.sh"; pm2_chk="$(_frosty_pm2_bin 2>/dev/null)"
-    if [[ -n "$pm2_chk" ]] && "$pm2_chk" logs vps-bot --lines 40 --nostream 2>&1 | grep -qi "PrivilegedIntentsRequired\|privileged intent"; then
-        _frosty_fail "Discord refused to start the bot: turn ON 'Server Members Intent' and 'Message Content Intent' in the Developer Portal (Bot tab), then run [6] Restart."
-        echo "    Don't want free-VPS/invite tracking? Put FREE_VPS_ENABLED=false in ${FROSTY_VPSBOT_DIR}/.env and restart."
-    fi
+    _frosty_bot_check_intents || true
     if curl -fs -m 5 "http://127.0.0.1:${FROSTY_WEBSSH_PORT}/health" >/dev/null 2>&1; then
         _frosty_ok "Web terminal server is up on port ${FROSTY_WEBSSH_PORT}"
     else
@@ -698,8 +714,13 @@ update_vps_bot() {
     vps_bot_installed || { _frosty_fail "Bot not installed"; return 1; }
     _frosty_bot_backup_and_clone "/var/cache/apt/tmp/frosty_vpsbot_backup_$$" || return 1
     _frosty_bot_python_deps || return 1
+    _frosty_bot_free_vps_setup
     _frosty_bot_write_start_and_run
-    _frosty_ok "Bot updated and restarted"
+    if _frosty_bot_check_intents; then
+        _frosty_ok "Bot updated and restarted"
+    else
+        _frosty_warn "Bot updated, but it is not running until the intents are enabled (see above)"
+    fi
 }
 
 show_vps_bot_pair_secret() {
