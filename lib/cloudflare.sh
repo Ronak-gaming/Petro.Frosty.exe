@@ -19,6 +19,49 @@ _frosty_cf_bin() {
     return 1
 }
 
+FROSTY_CF_PROTO_MARKER="${HOME:-/root}/.frosty_cloudflare_protocol"
+
+# pm2 "online" only means the process runs. Wait for a real edge connection in the log.
+_frosty_cf_wait_connected() {
+    local i
+    for ((i = 0; i < ${FROSTY_CF_WAIT:-30}; i++)); do
+        pm2 logs cloudflared --lines 100 --nostream 2>/dev/null | grep -q "Registered tunnel connection" && return 0
+        sleep 1
+    done
+    return 1
+}
+
+# $1 = token, $2 = protocol (empty = cloudflared default)
+_frosty_cf_pm2_run() {
+    local token="$1" proto="${2:-}" bin args
+    bin="$(_frosty_cf_bin)"
+    args=(tunnel --no-autoupdate)
+    [[ -n "$proto" ]] && args+=(--protocol "$proto")
+    args+=(run --token "$token")
+
+    pm2 delete cloudflared >/dev/null 2>&1 || true
+    # remove old logs, so an old success line cannot count
+    rm -f "${PM2_HOME:-${HOME:-/root}/.pm2}"/logs/cloudflared-{out,error}*.log
+    _frosty_pm2_start "cloudflared" "${HOME:-/root}" "$bin" "${args[@]}" && _frosty_cf_wait_connected
+}
+
+_frosty_cf_start_with_fallback() {
+    local token="$1" answer=""
+    rm -f "$FROSTY_CF_PROTO_MARKER"
+    _frosty_cf_pm2_run "$token" && return 0
+
+    _frosty_warn "Tunnel did not connect with the normal protocol (QUIC/UDP may be blocked)."
+    read -rp "  Try HTTP/2 instead? [y/N]: " answer || answer=""
+    if [[ ! "$answer" =~ ^[Yy]([Ee][Ss])?$ ]]; then
+        echo "    HTTP/2 not used."
+        return 1
+    fi
+
+    _frosty_cf_pm2_run "$token" http2 || return 1
+    echo "http2" > "$FROSTY_CF_PROTO_MARKER"
+    _frosty_ok "Connected using HTTP/2"
+}
+
 install_cloudflared() {
     echo ""
     echo "== Installing cloudflared =="
@@ -142,11 +185,11 @@ connect_cloudflare_token() {
             _frosty_fail "pm2 setup failed — cannot start Cloudflare tunnel persistently"
             return 1
         fi
-        if _frosty_pm2_start "cloudflared" "${HOME:-/root}" "$cf_bin" "tunnel" "--no-autoupdate" "run" "--token" "$cf_token"; then
+        if _frosty_cf_start_with_fallback "$cf_token"; then
             _frosty_ok "Cloudflare tunnel connected and running (pm2)"
             started_ok=1
         else
-            _frosty_fail "Cloudflare tunnel failed to stay online under pm2 — logs below:"
+            _frosty_fail "Cloudflare tunnel did not connect under pm2 — logs below:"
             pm2 logs cloudflared --lines 20 --nostream 2>/dev/null || true
             return 1
         fi
@@ -202,7 +245,7 @@ cloudflare_remove() {
     fi
     pkill -f "cloudflared.*tunnel" >/dev/null 2>&1 || true
 
-    rm -f "$FROSTY_CF_MARKER"
+    rm -f "$FROSTY_CF_MARKER" "$FROSTY_CF_PROTO_MARKER"
     _frosty_ok "Cloudflare tunnel removed from this server"
     echo -e "    ${C_YELLOW:-}Note: delete the tunnel itself in the Cloudflare dashboard too, if desired.${C_RESET:-}"
     return 0
