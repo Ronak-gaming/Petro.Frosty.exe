@@ -405,7 +405,7 @@ repair_all_services() (
                 if ! cf_token="$(cat "$cf_marker")" || [[ -z "$cf_token" ]]; then
                     _frosty_fail "Cloudflare tunnel token is missing from $cf_marker"
                     cf_failed=1
-                elif ! _frosty_pm2_start "cloudflared" / "cloudflared" "tunnel" "run" "--token" "$cf_token"; then
+                elif ! _frosty_pm2_start "cloudflared" / "cloudflared" "tunnel" $([[ -f "${HOME:-/root}/.frosty_cloudflare_protocol" ]] && echo "--protocol http2") "run" "--token" "$cf_token"; then
                     cf_failed=1
                 fi
             else
